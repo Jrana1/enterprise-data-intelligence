@@ -1,0 +1,91 @@
+{
+  "realm": "edi",
+  "enabled": true,
+  "displayName": "Enterprise Data Intelligence (local demo)",
+  "sslRequired": "external",
+  "registrationAllowed": false,
+  "bruteForceProtected": true,
+  "accessTokenLifespan": 300,
+  "roles": {
+    "realm": [
+      { "name": "sales_analyst", "description": "Read Sales data and documents" },
+      { "name": "hr_analyst", "description": "Read aggregated HR data and HR documents" },
+      { "name": "hr_manager", "description": "HR analyst plus sensitive HR fields" },
+      { "name": "purchasing_analyst", "description": "Read Purchasing data and documents" },
+      { "name": "executive", "description": "All departments plus cross-department analytics" },
+      { "name": "knowledge_admin", "description": "Manage knowledge base documents" },
+      { "name": "platform_admin", "description": "View agent monitoring and model configuration" }
+    ]
+  },
+  "clients": [
+    {
+      "clientId": "edi-frontend",
+      "name": "EDI web application",
+      "enabled": true,
+      "publicClient": true,
+      "standardFlowEnabled": true,
+      "directAccessGrantsEnabled": false,
+      "implicitFlowEnabled": false,
+      "redirectUris": ["http://localhost:5173/*"],
+      "webOrigins": ["http://localhost:5173"],
+      "attributes": {
+        "pkce.code.challenge.method": "S256",
+        "post.logout.redirect.uris": "http://localhost:5173/*"
+      },
+      "protocolMappers": [
+        {
+          "name": "edi-api-audience",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-audience-mapper",
+          "config": {
+            "included.custom.audience": "edi-api",
+            "access.token.claim": "true",
+            "id.token.claim": "false"
+          }
+        }
+      ]
+    }
+  ],
+  "users": [
+    {
+      "username": "alice.sales",
+      "email": "alice.sales@example.invalid",
+      "firstName": "Alice",
+      "lastName": "Sales (demo)",
+      "enabled": true,
+      "emailVerified": true,
+      "credentials": [{ "type": "password", "value": "${EDI_DEMO_USER_PASSWORD}", "temporary": false }],
+      "realmRoles": ["sales_analyst"]
+    },
+    {
+      "username": "henry.hr",
+      "email": "henry.hr@example.invalid",
+      "firstName": "Henry",
+      "lastName": "HR (demo)",
+      "enabled": true,
+      "emailVerified": true,
+      "credentials": [{ "type": "password", "value": "${EDI_DEMO_USER_PASSWORD}", "temporary": false }],
+      "realmRoles": ["hr_manager"]
+    },
+    {
+      "username": "paula.purchasing",
+      "email": "paula.purchasing@example.invalid",
+      "firstName": "Paula",
+      "lastName": "Purchasing (demo)",
+      "enabled": true,
+      "emailVerified": true,
+      "credentials": [{ "type": "password", "value": "${EDI_DEMO_USER_PASSWORD}", "temporary": false }],
+      "realmRoles": ["purchasing_analyst"]
+    },
+    {
+      "username": "erin.exec",
+      "email": "erin.exec@example.invalid",
+      "firstName": "Erin",
+      "lastName": "Executive (demo)",
+      "enabled": true,
+      "emailVerified": true,
+      "credentials": [{ "type": "password", "value": "${EDI_DEMO_USER_PASSWORD}", "temporary": false }],
+      "realmRoles": ["executive", "knowledge_admin", "platform_admin"]
+    }
+  ]
+}
