@@ -1,0 +1,54 @@
+trigger:
+  branches:
+    include: [main]
+
+pr:
+  branches:
+    include: ['*']
+
+pool:
+  vmImage: ubuntu-latest
+
+stages:
+  - stage: CI
+    jobs:
+      - job: backend
+        steps:
+          - task: UsePythonVersion@0
+            inputs:
+              versionSpec: '3.12'
+          - script: pip install -e ".[dev]"
+            workingDirectory: backend
+            displayName: Install
+          - script: ruff check . && ruff format --check .
+            workingDirectory: backend
+            displayName: Lint
+          - script: mypy app tests
+            workingDirectory: backend
+            displayName: Type check
+          - script: pytest --cov --cov-report=term-missing
+            workingDirectory: backend
+            displayName: Tests
+
+      - job: frontend
+        variables:
+          VITE_API_BASE_URL: http://localhost:8000
+          VITE_OIDC_AUTHORITY: http://localhost:8080/realms/edi
+          VITE_OIDC_CLIENT_ID: edi-frontend
+        steps:
+          - task: UseNode@1
+            inputs:
+              version: '22.x'
+          - script: |
+              set -e
+              npm ci
+              npm run lint
+              npm run format:check
+              npm run typecheck
+              npm test
+              npm run build
+            workingDirectory: frontend
+            displayName: Lint, typecheck, test, build
+          - script: npx playwright install --with-deps chromium && npm run test:e2e
+            workingDirectory: frontend
+            displayName: E2E smoke

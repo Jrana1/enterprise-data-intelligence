@@ -4,6 +4,11 @@
 
 Docker Compose — see [../development/setup.md](../development/setup.md). Images: `backend/Dockerfile` (python:3.12-slim, non-root UID 10001, healthcheck) and `frontend/Dockerfile` (multi-stage, unprivileged nginx).
 
+## Continuous integration
+
+- GitHub: `.github/workflows/ci.yml` (backend, frontend, compose) and `.github/workflows/security.yml`.
+- Azure DevOps: `azure-pipelines.yml` runs the backend (ruff, mypy, pytest) and frontend (lint, format, typecheck, Vitest, build, Playwright smoke) jobs on pushes to `main` and on pull requests. It has no compose or security jobs yet.
+
 ## Azure target architecture (Phase 10, draft)
 
 | Concern | Azure service |
