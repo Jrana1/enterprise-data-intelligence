@@ -9,6 +9,16 @@ pr:
 pool:
   vmImage: ubuntu-latest
 
+variables:
+  serviceConnection: azure-edi
+  TF_STATE_RG: rg-edi-tfstate
+  TF_STATE_SA: stedijr2026tfstate
+  terraformVersion: 1.17.3
+  imageTag: $(Build.BuildId)
+  # Login is not configured in Azure yet; the frontend build only needs syntactically valid values.
+  oidcAuthority: https://login.invalid/edi
+  oidcClientId: edi-frontend
+
 stages:
   - stage: CI
     jobs:
@@ -52,3 +62,80 @@ stages:
           - script: npx playwright install --with-deps chromium && npm run test:e2e
             workingDirectory: frontend
             displayName: E2E smoke
+
+  - stage: Deploy
+    dependsOn: CI
+    condition: and(succeeded(), eq(variables['Build.SourceBranch'], 'refs/heads/main'), ne(variables['Build.Reason'], 'PullRequest'))
+    jobs:
+      - deployment: dev
+        environment: dev
+        strategy:
+          runOnce:
+            deploy:
+              steps:
+                - checkout: self
+
+                - script: |
+                    set -euo pipefail
+                    curl -sSLo tf.zip "https://releases.hashicorp.com/terraform/$(terraformVersion)/terraform_$(terraformVersion)_linux_amd64.zip"
+                    unzip -oq tf.zip -d "$(Agent.ToolsDirectory)/terraform"
+                    echo "##vso[task.prependpath]$(Agent.ToolsDirectory)/terraform"
+                  displayName: Install Terraform
+
+                - task: AzureCLI@2
+                  displayName: Build and push images
+                  inputs:
+                    azureSubscription: $(serviceConnection)
+                    scriptType: bash
+                    scriptLocation: inlineScript
+                    addSpnToEnvironment: true
+                    inlineScript: |
+                      set -euo pipefail
+                      source pipelines/scripts/terraform-init.sh
+                      ACR_NAME=$(terraform -chdir=infra/terraform output -raw acr_name)
+                      LOGIN_SERVER=$(terraform -chdir=infra/terraform output -raw acr_login_server)
+                      BACKEND_URL=$(terraform -chdir=infra/terraform output -raw backend_url)
+
+                      az acr login --name "$ACR_NAME"
+
+                      docker build -t "$LOGIN_SERVER/edi-backend:$(imageTag)" backend
+                      docker build -t "$LOGIN_SERVER/edi-frontend:$(imageTag)" \
+                        --build-arg VITE_API_BASE_URL="$BACKEND_URL" \
+                        --build-arg VITE_OIDC_AUTHORITY="$(oidcAuthority)" \
+                        --build-arg VITE_OIDC_CLIENT_ID="$(oidcClientId)" \
+                        frontend
+                      docker push "$LOGIN_SERVER/edi-backend:$(imageTag)"
+                      docker push "$LOGIN_SERVER/edi-frontend:$(imageTag)"
+
+                      echo "##vso[task.setvariable variable=LOGIN_SERVER]$LOGIN_SERVER"
+
+                # Separate task so Terraform gets a fresh OIDC token after the (slow) image builds.
+                - task: AzureCLI@2
+                  displayName: Terraform apply
+                  inputs:
+                    azureSubscription: $(serviceConnection)
+                    scriptType: bash
+                    scriptLocation: inlineScript
+                    addSpnToEnvironment: true
+                    inlineScript: |
+                      set -euo pipefail
+                      source pipelines/scripts/terraform-init.sh
+                      terraform -chdir=infra/terraform apply -input=false -auto-approve \
+                        -var-file=env/dev.tfvars \
+                        -var "backend_image=$(LOGIN_SERVER)/edi-backend:$(imageTag)" \
+                        -var "frontend_image=$(LOGIN_SERVER)/edi-frontend:$(imageTag)"
+                      echo "##vso[task.setvariable variable=BACKEND_URL]$(terraform -chdir=infra/terraform output -raw backend_url)"
+                      echo "##vso[task.setvariable variable=FRONTEND_URL]$(terraform -chdir=infra/terraform output -raw frontend_url)"
+
+                - script: |
+                    set -euo pipefail
+                    # Apps scale to zero, so the first request can take a while (cold start).
+                    for i in $(seq 1 12); do
+                      if curl -fsS --max-time 20 "$(BACKEND_URL)/health/live"; then
+                        echo; echo "Backend:  $(BACKEND_URL)"; echo "Frontend: $(FRONTEND_URL)"
+                        curl -fsS --max-time 20 -o /dev/null "$(FRONTEND_URL)/" && exit 0
+                      fi
+                      echo "Waiting for apps (attempt $i)..."; sleep 10
+                    done
+                    echo "Smoke test failed"; exit 1
+                  displayName: Smoke test

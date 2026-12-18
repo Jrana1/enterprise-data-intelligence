@@ -1,5 +1,5 @@
 # Manual check that Azure DevOps can reach Azure through the `azure-edi` service connection:
-# subscription access, resource group read, Terraform state access and a no-change Terraform plan.
+# subscription access, resource group read and Terraform state access.
 trigger: none
 
 pool:
@@ -37,7 +37,7 @@ steps:
         echo "== 3. Can read Terraform state"
         az storage blob list --account-name $(tfStateSa) -c tfstate --auth-mode login -o table
 
-        echo "== 4. Terraform plan (expect: No changes)"
+        echo "== 4. Terraform can read its state"
         export ARM_CLIENT_ID=$servicePrincipalId
         export ARM_TENANT_ID=$tenantId
         export ARM_OIDC_TOKEN=$idToken
@@ -52,5 +52,6 @@ steps:
           -backend-config="container_name=tfstate" \
           -backend-config="key=dev.tfstate" \
           -backend-config="use_azuread_auth=true"
-        # Read-only check: no state lock, and exit code 2 (changes pending) fails the step.
-        terraform plan -input=false -lock=false -detailed-exitcode -var-file=env/dev.tfvars
+        # Read-only: image variables are set by the deploy pipeline, so no plan here.
+        terraform state list
+        terraform output
