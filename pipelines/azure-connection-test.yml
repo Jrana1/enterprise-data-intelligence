@@ -1,0 +1,56 @@
+# Manual check that Azure DevOps can reach Azure through the `azure-edi` service connection:
+# subscription access, resource group read, Terraform state access and a no-change Terraform plan.
+trigger: none
+
+pool:
+  vmImage: ubuntu-latest
+
+variables:
+  serviceConnection: azure-edi
+  tfStateRg: rg-edi-tfstate
+  tfStateSa: stedijr2026tfstate
+  terraformVersion: 1.17.3
+
+steps:
+  - script: |
+      set -euo pipefail
+      curl -sSLo tf.zip "https://releases.hashicorp.com/terraform/$(terraformVersion)/terraform_$(terraformVersion)_linux_amd64.zip"
+      unzip -oq tf.zip -d "$(Agent.ToolsDirectory)/terraform"
+      echo "##vso[task.prependpath]$(Agent.ToolsDirectory)/terraform"
+    displayName: Install Terraform
+
+  - task: AzureCLI@2
+    displayName: Test Azure access
+    inputs:
+      azureSubscription: $(serviceConnection)
+      scriptType: bash
+      scriptLocation: inlineScript
+      addSpnToEnvironment: true
+      inlineScript: |
+        set -euo pipefail
+        echo "== 1. Signed-in identity and subscription"
+        az account show --query "{subscription:name, id:id, user:user.name}" -o table
+
+        echo "== 2. Can read the app resource group"
+        az group show -n rg-edi-dev --query "{name:name, location:location}" -o table
+
+        echo "== 3. Can read Terraform state"
+        az storage blob list --account-name $(tfStateSa) -c tfstate --auth-mode login -o table
+
+        echo "== 4. Terraform plan (expect: No changes)"
+        export ARM_CLIENT_ID=$servicePrincipalId
+        export ARM_TENANT_ID=$tenantId
+        export ARM_OIDC_TOKEN=$idToken
+        export ARM_USE_OIDC=true
+        export ARM_SUBSCRIPTION_ID=$(az account show --query id -o tsv)
+
+        cd infra/terraform
+        terraform version
+        terraform init -input=false \
+          -backend-config="resource_group_name=$(tfStateRg)" \
+          -backend-config="storage_account_name=$(tfStateSa)" \
+          -backend-config="container_name=tfstate" \
+          -backend-config="key=dev.tfstate" \
+          -backend-config="use_azuread_auth=true"
+        # Read-only check: no state lock, and exit code 2 (changes pending) fails the step.
+        terraform plan -input=false -lock=false -detailed-exitcode -var-file=env/dev.tfvars
