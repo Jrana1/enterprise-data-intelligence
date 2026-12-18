@@ -25,6 +25,14 @@ test-results/
 database/adventureworks/*.bak
 knowledge_base/uploads/
 
+# Terraform
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfplan
+crash.log
+infra/terraform/backend.hcl
+
 # Editors / OS
 .vscode/*
 !.vscode/extensions.json

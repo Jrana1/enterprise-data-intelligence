@@ -1,0 +1,24 @@
+locals {
+  name = "edi-${var.env}"
+  tags = {
+    project    = "edi"
+    env        = var.env
+    managed_by = "terraform"
+  }
+}
+
+resource "azurerm_resource_group" "main" {
+  name     = "rg-${local.name}"
+  location = var.location
+  tags     = local.tags
+}
+
+resource "azurerm_log_analytics_workspace" "main" {
+  name                = "log-${local.name}"
+  location            = azurerm_resource_group.main.location
+  resource_group_name = azurerm_resource_group.main.name
+  sku                 = "PerGB2018"
+  retention_in_days   = 30
+  daily_quota_gb      = 0.5
+  tags                = local.tags
+}

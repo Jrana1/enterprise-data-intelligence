@@ -1,0 +1,6 @@
+# Copy to backend.hcl (git-ignored) and set your Terraform state storage account.
+resource_group_name  = "rg-edi-tfstate"
+storage_account_name = "stedijr2026tfstate"
+container_name       = "tfstate"
+key                  = "dev.tfstate"
+use_azuread_auth     = true

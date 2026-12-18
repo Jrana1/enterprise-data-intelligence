@@ -11,6 +11,10 @@ Docker Compose — see [../development/setup.md](../development/setup.md). Image
 
 ## Azure target architecture (Phase 10, draft)
 
+Terraform lives in `infra/terraform/` (azurerm provider, state in an Azure Storage blob container
+configured through a git-ignored `backend.hcl`). It currently creates only a resource group and a
+Log Analytics workspace to verify the Azure setup; the services below are added incrementally.
+
 | Concern | Azure service |
 |---|---|
 | Frontend | Azure Static Web Apps or Container Apps (nginx image) |
