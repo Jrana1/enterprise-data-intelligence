@@ -99,6 +99,152 @@ def test_sales_dashboard_returns_503_without_configured_database(client, make_to
     assert response.json()["error"]["message"] == "Data source is unavailable"
 
 
+# --- HR, Purchasing, Overview ------------------------------------------------------------------
+
+HR_SUMMARY = "/api/v1/dashboards/hr/summary"
+PURCHASING_SUMMARY = "/api/v1/dashboards/purchasing/summary"
+OVERVIEW = "/api/v1/dashboards/overview"
+
+
+@pytest.fixture
+def all_departments_client(settings, verifier) -> TestClient:
+    from tests.unit.test_department_dashboards import _all_rows
+
+    return TestClient(
+        create_app(settings, verifier, FakeExecutor(_all_rows())), raise_server_exceptions=False
+    )
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        HR_SUMMARY,
+        "/api/v1/dashboards/hr/filters",
+        PURCHASING_SUMMARY,
+        "/api/v1/dashboards/purchasing/filters",
+        OVERVIEW,
+    ],
+)
+def test_department_dashboards_require_authentication(all_departments_client, path):
+    assert all_departments_client.get(path).status_code == 401
+
+
+@pytest.mark.parametrize(
+    ("path", "roles"),
+    [
+        (HR_SUMMARY, ["sales_analyst"]),
+        (HR_SUMMARY, ["purchasing_analyst", "knowledge_admin"]),
+        ("/api/v1/dashboards/hr/filters", ["sales_analyst"]),
+        (PURCHASING_SUMMARY, ["hr_manager"]),
+        ("/api/v1/dashboards/purchasing/filters", ["sales_analyst"]),
+        (OVERVIEW, ["platform_admin"]),
+        (OVERVIEW, ["knowledge_admin"]),
+        (OVERVIEW, []),
+    ],
+)
+def test_department_dashboards_forbidden_without_department_permission(
+    all_departments_client, make_token, path, roles
+):
+    response = all_departments_client.get(path, headers=_auth(make_token, roles))
+    assert response.status_code == 403
+
+
+def test_hr_summary_hides_sensitive_insights_from_hr_analysts(all_departments_client, make_token):
+    analyst = all_departments_client.get(HR_SUMMARY, headers=_auth(make_token, ["hr_analyst"]))
+    assert analyst.status_code == 200
+    assert analyst.json()["sensitive"] is None
+    assert analyst.json()["sensitive_access"] is False
+    assert "average_hourly_rate" not in analyst.text
+
+    manager = all_departments_client.get(HR_SUMMARY, headers=_auth(make_token, ["hr_manager"]))
+    assert manager.json()["sensitive"]["min_group_size"] == 5
+
+
+def test_executive_has_no_sensitive_hr_access(all_departments_client, make_token):
+    body = all_departments_client.get(HR_SUMMARY, headers=_auth(make_token, ["executive"])).json()
+    assert body["sensitive"] is None
+
+
+@pytest.mark.parametrize(
+    "params",
+    [
+        {"start_date": "2014-01-01"},
+        {"start_date": "2014-02-01", "end_date": "2014-01-01"},
+        {"start_date": "9999-12-01", "end_date": "9999-12-31"},
+        {"vendor_id": 0},
+        {"category_id": "x"},
+    ],
+)
+def test_purchasing_summary_rejects_invalid_parameters(all_departments_client, make_token, params):
+    response = all_departments_client.get(
+        PURCHASING_SUMMARY, params=params, headers=_auth(make_token, ["purchasing_analyst"])
+    )
+    assert response.status_code == 422
+
+
+def test_hr_summary_rejects_invalid_department(all_departments_client, make_token):
+    response = all_departments_client.get(
+        HR_SUMMARY, params={"department_id": -1}, headers=_auth(make_token, ["hr_analyst"])
+    )
+    assert response.status_code == 422
+
+
+def test_purchasing_summary_returns_kpis_with_trend_direction(all_departments_client, make_token):
+    response = all_departments_client.get(
+        PURCHASING_SUMMARY,
+        params={"start_date": "2013-10-01", "end_date": "2014-09-22", "vendor_id": 1492},
+        headers=_auth(make_token, ["purchasing_analyst"]),
+    )
+    assert response.status_code == 200
+    body = response.json()
+    assert body["filters"] == {"vendor_id": 1492, "category_id": None}
+    kpis = {k["id"]: k for k in body["kpis"]}
+    assert kpis["rejection_rate"]["higher_is_better"] is False
+    assert kpis["spend"]["higher_is_better"] is None
+
+
+@pytest.mark.parametrize(
+    ("path", "role", "key", "expected"),
+    [
+        ("/api/v1/dashboards/hr/filters", "hr_analyst", "as_of", "2013-11-14"),
+        ("/api/v1/dashboards/purchasing/filters", "purchasing_analyst", "data_end", "2014-09-22"),
+    ],
+)
+def test_department_filter_options(all_departments_client, make_token, path, role, key, expected):
+    response = all_departments_client.get(path, headers=_auth(make_token, [role]))
+    assert response.status_code == 200
+    assert response.json()[key] == expected
+
+
+@pytest.mark.parametrize(
+    ("path", "role"),
+    [
+        (HR_SUMMARY, "hr_analyst"),
+        (PURCHASING_SUMMARY, "purchasing_analyst"),
+        (OVERVIEW, "executive"),
+    ],
+)
+def test_department_dashboards_return_503_without_configured_database(
+    client, make_token, path, role
+):
+    response = client.get(path, headers=_auth(make_token, [role]))
+    assert response.status_code == 503
+
+
+def test_overview_is_scoped_to_permitted_departments(all_departments_client, make_token):
+    sales_only = all_departments_client.get(
+        OVERVIEW, headers=_auth(make_token, ["sales_analyst"])
+    ).json()
+    assert [d["department"] for d in sales_only["departments"]] == ["SALES"]
+    assert sales_only["comparison"] is None
+
+    executive = all_departments_client.get(
+        OVERVIEW, headers=_auth(make_token, ["executive"])
+    ).json()
+    assert [d["department"] for d in executive["departments"]] == ["SALES", "PURCHASING", "HR"]
+    assert executive["comparison"]["period"] == {"start": "2013-07-01", "end": "2014-06-30"}
+
+
 # --- Local development authentication bypass -------------------------------------------------
 
 

@@ -94,3 +94,18 @@ def require_permissions(*required: Permission) -> Callable[[Principal], Awaitabl
         return principal
 
     return _dependency
+
+
+def require_any_permission(*candidates: Permission) -> Callable[[Principal], Awaitable[Principal]]:
+    """Dependency factory: caller must hold *at least one* listed permission."""
+
+    async def _dependency(principal: CurrentPrincipal) -> Principal:
+        if not any(principal.has(p) for p in candidates):
+            logger.warning(
+                "Authorization denied",
+                extra={"subject": principal.subject, "required_any": [str(p) for p in candidates]},
+            )
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Forbidden")
+        return principal
+
+    return _dependency

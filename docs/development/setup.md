@@ -71,13 +71,16 @@ npm run dev
 For a PC with a local SQL Server (see 2b) but no identity provider:
 
 1. `backend/.env`: set `EDI_ENVIRONMENT=local`, `EDI_DATABASE__MSSQL_DSN=...` (local Windows-auth
-   example in `.env.example`) and `EDI_AUTH__DEV_USER_ROLES=["sales_analyst"]` (or `["executive"]`).
+   example in `.env.example`) and `EDI_AUTH__DEV_USER_ROLES=["sales_analyst"]`. Use
+   `["executive"]` for all departments plus the cross-department comparison, and add
+   `"hr_manager"` to see the confidential HR pay and gender aggregates.
 2. `frontend/.env.local` (git-ignored by `*.local`):
    ```dotenv
    VITE_API_BASE_URL=http://localhost:8000
    VITE_AUTH_MODE=dev
    ```
-3. Start the backend bound to loopback and the Vite dev server, then open http://localhost:5173/sales:
+3. Start the backend bound to loopback and the Vite dev server, then open http://localhost:5173
+   (Overview, Sales, Human Resources and Purchasing dashboards):
    ```powershell
    cd backend; .\.venv\Scripts\python.exe -m uvicorn app.main:create_app --factory --host 127.0.0.1 --port 8000
    cd frontend; npm run dev

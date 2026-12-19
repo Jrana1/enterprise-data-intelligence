@@ -5,16 +5,20 @@ import { RequirePermission } from './components/RequirePermission'
 import { NAV_ITEMS } from './navigation'
 import { AgentMonitoringPage } from './pages/AgentMonitoring/AgentMonitoringPage'
 import { AssistantPage } from './pages/Assistant/AssistantPage'
-import { HrPage } from './pages/HR/HrPage'
 import { KnowledgeManagementPage } from './pages/KnowledgeManagement/KnowledgeManagementPage'
-import { OverviewPage } from './pages/Overview/OverviewPage'
-import { PurchasingPage } from './pages/Purchasing/PurchasingPage'
 import { QueryHistoryPage } from './pages/QueryHistory/QueryHistoryPage'
 import type { AuthMode } from './config'
 import type { CurrentUser } from './types/api'
 
 // Dashboards pull in the charting library, so they load on demand.
+const OverviewPage = lazy(() =>
+  import('./pages/Overview/OverviewPage').then((m) => ({ default: m.OverviewPage })),
+)
 const SalesPage = lazy(() => import('./pages/Sales/SalesPage').then((m) => ({ default: m.SalesPage })))
+const HrPage = lazy(() => import('./pages/HR/HrPage').then((m) => ({ default: m.HrPage })))
+const PurchasingPage = lazy(() =>
+  import('./pages/Purchasing/PurchasingPage').then((m) => ({ default: m.PurchasingPage })),
+)
 
 const PAGES: Record<string, ReactNode> = {
   '/': <OverviewPage />,

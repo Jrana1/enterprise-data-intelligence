@@ -12,7 +12,7 @@
 | Agents → SQL Server | ⏳ Central executor; SQLGlot SELECT-only + allowlists; per-department read-only logins; timeout; row cap |
 | Dashboards → SQL Server | ✅ Static parameterized queries in `app/dashboards/` run only via `app/database/executor.py`: timeout, row cap, rollback, generic errors, and a first-line statement guard (single comment-free SELECT/WITH, no write/exec/`INTO`/`OPENROWSET`/`xp_`/`sp_` keywords). The guard is not a SQL validator — model-generated SQL must also pass SQLGlot validation (Phase 3). ⏳ read-only per-department login |
 | Agents → documents | ⏳ ACL filter inside the pgvector query; retrieved text treated as untrusted |
-| Dashboards | ✅ Sales: `/api/v1/dashboards/sales/*` require `sales:read` (re-checked in the service), server-side filtering with validated parameters; ⏳ HR, Purchasing, Overview |
+| Dashboards | ✅ Per-department endpoints `/api/v1/dashboards/{sales,hr,purchasing}/*` require the department's read permission (re-checked in each service), server-side filtering with validated parameters. HR pay and gender queries run only with `hr:sensitive:read`; pay averages for departments smaller than 5 employees are suppressed, and the gender split is company-wide only (never per department) and suppressed when any category, including an empty one, is below 5. `/api/v1/dashboards/overview` returns only permitted departments; the combined revenue-vs-spend view requires `Principal.can_access_departments` (both departments + `analytics:cross_department`) |
 | Monitoring | ✅ `/platform/models` exposes provider/model only (never URLs/keys); ⏳ traces without prompts/CoT |
 
 ## Roles and permissions (source: `backend/app/security/permissions.py`)

@@ -32,6 +32,7 @@ const SUMMARY: SalesDashboard = {
       previous_value: 34_969_763.31,
       unit: 'USD',
       definition: 'Sum of order line totals.',
+      higher_is_better: true,
     },
     {
       id: 'orders',
@@ -40,6 +41,7 @@ const SUMMARY: SalesDashboard = {
       previous_value: null,
       unit: 'count',
       definition: 'Orders.',
+      higher_is_better: true,
     },
   ],
   monthly: [{ month: '2014-06', revenue: 49_005.84, orders: 939 }],
@@ -110,7 +112,7 @@ describe('SalesPage', () => {
     expect(within(revenue).getByText('+28.7%')).toBeInTheDocument()
     expect(within(revenue).getByRole('tooltip')).toHaveTextContent('Sum of order line totals.')
     const orders = screen.getByRole('article', { name: 'Orders' })
-    expect(within(orders).getByText('No prior-period data')).toBeInTheDocument()
+    expect(within(orders).getByText('No prior-period comparison')).toBeInTheDocument()
 
     expect(screen.getByRole('table', { name: 'Revenue by territory' })).toHaveTextContent('$8,928,959')
     expect(screen.getByRole('cell', { name: 'Mountain-200 Black, 38' })).toBeInTheDocument()

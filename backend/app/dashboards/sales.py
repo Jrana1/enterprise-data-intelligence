@@ -8,41 +8,42 @@ department in ``docs/architecture/security.md`` are queried; no customer PII is 
 import asyncio
 from collections.abc import Mapping, Sequence
 from datetime import UTC, date, datetime, timedelta
-from decimal import ROUND_HALF_UP, Decimal
+from decimal import Decimal
 from typing import Any, Literal
 
 from pydantic import BaseModel
 from sqlalchemy import text
 
+from app.dashboards import common
+from app.dashboards.common import (
+    CURRENCY,
+    DATA_SOURCE,
+    DashboardAccessDeniedError,
+    DateRange,
+    DepartmentOverview,
+    Kpi,
+    KpiDefinition,
+    NoDataError,
+    TrendPoint,
+    as_date,
+    authorize,
+    default_period,
+    iter_months,
+    money,
+    month_key,
+    previous_period,
+    rows_by_month,
+)
 from app.database.executor import SqlExecutor
-from app.security.permissions import Permission, Principal
+from app.security.permissions import Department, Permission, Principal
 
-DATA_SOURCE = "AdventureWorks2022 (Microsoft sample database, fictional data)"
-CURRENCY = "USD"
-DEFAULT_PERIOD_MONTHS = 12
+__all__ = ["DashboardAccessDeniedError", "NoSalesDataError", "default_period", "previous_period"]
+
 TOP_PRODUCTS = 10
 
 
-class DashboardAccessDeniedError(Exception):
-    """Raised when a principal reaches the service without the required permission."""
-
-
-class NoSalesDataError(Exception):
+class NoSalesDataError(NoDataError):
     """The database contains no sales orders, so no default period can be derived."""
-
-
-class DateRange(BaseModel):
-    start: date
-    end: date
-
-
-class Kpi(BaseModel):
-    id: Literal["revenue", "orders", "average_order_value", "units", "customers"]
-    label: str
-    value: float
-    previous_value: float | None
-    unit: Literal["USD", "count"]
-    definition: str
 
 
 class MonthlySales(BaseModel):
@@ -119,26 +120,33 @@ class SalesFilterOptions(BaseModel):
     data_source: str
 
 
-_KPI_DEFINITIONS: Mapping[str, tuple[str, Literal["USD", "count"], str]] = {
-    "revenue": (
-        "Revenue",
-        "USD",
-        "Sum of order line totals (unit price x quantity, less discounts), excluding tax and "
-        "freight, for orders dated in the selected period.",
+_KPI_DEFINITIONS: Mapping[str, KpiDefinition] = {
+    "revenue": KpiDefinition(
+        label="Revenue",
+        unit="USD",
+        definition="Sum of order line totals (unit price x quantity, less discounts), excluding "
+        "tax and freight, for orders dated in the selected period.",
     ),
-    "orders": (
-        "Orders",
-        "count",
-        "Number of distinct sales orders with at least one line matching the filters.",
+    "orders": KpiDefinition(
+        label="Orders",
+        unit="count",
+        definition="Number of distinct sales orders with at least one line matching the filters.",
     ),
-    "average_order_value": ("Average order value", "USD", "Revenue divided by orders."),
-    "units": ("Units sold", "count", "Sum of ordered quantities on matching order lines."),
-    "customers": (
-        "Active customers",
-        "count",
-        "Distinct customers who placed at least one matching order.",
+    "average_order_value": KpiDefinition(
+        label="Average order value", unit="USD", definition="Revenue divided by orders."
+    ),
+    "units": KpiDefinition(
+        label="Units sold",
+        unit="count",
+        definition="Sum of ordered quantities on matching order lines.",
+    ),
+    "customers": KpiDefinition(
+        label="Active customers",
+        unit="count",
+        definition="Distinct customers who placed at least one matching order.",
     ),
 }
+_OVERVIEW_KPIS = ("revenue", "orders", "average_order_value")
 
 # Static SQL only: user input is always passed as bound parameters. CAST(... AS int) gives the
 # optional filters a type so "IS NULL" works when the parameter is not supplied.
@@ -258,11 +266,11 @@ class SalesDashboardService:
         self._executor = executor
 
     async def filter_options(self, principal: Principal) -> SalesFilterOptions:
-        _authorize(principal)
+        authorize(principal, Permission.SALES_READ)
         territories, categories, (data_start, data_end) = await asyncio.gather(
             self._executor.fetch_all(_TERRITORY_OPTIONS_SQL),
             self._executor.fetch_all(_CATEGORY_OPTIONS_SQL),
-            self._data_bounds(),
+            self.data_bounds(),
         )
         return SalesFilterOptions(
             territories=[TerritoryOption(**row) for row in territories.rows],
@@ -281,9 +289,9 @@ class SalesDashboardService:
         territory_id: int | None = None,
         category_id: int | None = None,
     ) -> SalesDashboard:
-        _authorize(principal)
+        authorize(principal, Permission.SALES_READ)
         if start is None or end is None:
-            _, data_end = await self._data_bounds()
+            _, data_end = await self.data_bounds()
             start, end = default_period(data_end)
         previous = previous_period(start, end)
         params: dict[str, Any] = {
@@ -313,7 +321,7 @@ class SalesDashboardService:
                     territory_id=row["territory_id"],
                     territory=row["territory"],
                     territory_group=row["territory_group"],
-                    revenue=_money(row["revenue"]),
+                    revenue=money(row["revenue"]),
                     orders=int(row["orders"]),
                 )
                 for row in territories.rows
@@ -322,7 +330,7 @@ class SalesDashboardService:
                 CategorySales(
                     category_id=row["category_id"],
                     category=row["category"],
-                    revenue=_money(row["revenue"]),
+                    revenue=money(row["revenue"]),
                     units=int(row["units"]),
                 )
                 for row in categories.rows
@@ -330,7 +338,7 @@ class SalesDashboardService:
             by_channel=[
                 ChannelSales(
                     channel="Online" if row["online"] else "Reseller",
-                    revenue=_money(row["revenue"]),
+                    revenue=money(row["revenue"]),
                     orders=int(row["orders"]),
                 )
                 for row in channels.rows
@@ -340,7 +348,7 @@ class SalesDashboardService:
                     product_id=row["product_id"],
                     product=row["product"],
                     category=row["category"],
-                    revenue=_money(row["revenue"]),
+                    revenue=money(row["revenue"]),
                     units=int(row["units"]),
                 )
                 for row in products.rows
@@ -349,60 +357,80 @@ class SalesDashboardService:
             generated_at=datetime.now(UTC),
         )
 
-    async def _data_bounds(self) -> tuple[date, date]:
+    async def overview(self, principal: Principal) -> DepartmentOverview:
+        """Headline KPIs and the monthly revenue trend for the latest 12 months."""
+        authorize(principal, Permission.SALES_READ)
+        _, data_end = await self.data_bounds()
+        start, end = default_period(data_end)
+        return await self.overview_for_period(principal, start, end)
+
+    async def overview_for_period(
+        self, principal: Principal, start: date, end: date
+    ) -> DepartmentOverview:
+        authorize(principal, Permission.SALES_READ)
+        previous = previous_period(start, end)
+        params: dict[str, Any] = {
+            "start": start,
+            "end_exclusive": end + timedelta(days=1),
+            "previous_start": previous.start,
+            "territory_id": None,
+            "category_id": None,
+        }
+        kpis, monthly = await asyncio.gather(
+            self._executor.fetch_all(_KPI_SQL, params),
+            self._executor.fetch_all(_MONTHLY_SQL, params),
+        )
+        return DepartmentOverview(
+            department=Department.SALES,
+            title="Sales",
+            period=DateRange(start=start, end=end),
+            kpis=[k for k in build_kpis(kpis.rows) if k.id in _OVERVIEW_KPIS],
+            trend=[
+                TrendPoint(period=m.month, value=m.revenue)
+                for m in build_monthly(monthly.rows, start, end)
+            ],
+            trend_label="Revenue",
+            trend_unit="USD",
+        )
+
+    async def monthly_trend(self, principal: Principal, start: date, end: date) -> list[TrendPoint]:
+        """Monthly revenue only (one query), e.g. for cross-department comparisons."""
+        authorize(principal, Permission.SALES_READ)
+        params: dict[str, Any] = {
+            "start": start,
+            "end_exclusive": end + timedelta(days=1),
+            "territory_id": None,
+            "category_id": None,
+        }
+        monthly = await self._executor.fetch_all(_MONTHLY_SQL, params)
+        return [
+            TrendPoint(period=m.month, value=m.revenue)
+            for m in build_monthly(monthly.rows, start, end)
+        ]
+
+    async def data_bounds(self) -> tuple[date, date]:
         result = await self._executor.fetch_all(_DATA_BOUNDS_SQL)
         row = result.rows[0] if result.rows else {}
         data_start, data_end = row.get("data_start"), row.get("data_end")
         if data_start is None or data_end is None:
             raise NoSalesDataError("No sales orders found")
-        return _as_date(data_start), _as_date(data_end)
-
-
-def _authorize(principal: Principal) -> None:
-    # Defence in depth: the API dependency already checked this permission.
-    if not principal.has(Permission.SALES_READ):
-        raise DashboardAccessDeniedError
-
-
-def default_period(data_end: date) -> tuple[date, date]:
-    """The last ``DEFAULT_PERIOD_MONTHS`` full calendar months up to the latest order date."""
-    month_index = data_end.year * 12 + data_end.month - 1 - (DEFAULT_PERIOD_MONTHS - 1)
-    return date(month_index // 12, month_index % 12 + 1, 1), data_end
-
-
-def previous_period(start: date, end: date) -> DateRange:
-    """The period of equal length immediately before ``start``."""
-    length = end - start
-    previous_end = start - timedelta(days=1)
-    return DateRange(start=previous_end - length, end=previous_end)
+        return as_date(data_start), as_date(data_end)
 
 
 def build_kpis(rows: Sequence[Mapping[str, Any]]) -> list[Kpi]:
     by_period = {row["period"]: row for row in rows}
     current = _period_values(by_period.get("current"))
     previous = _period_values(by_period.get("previous")) if "previous" in by_period else None
-    kpis: list[Kpi] = []
-    for kpi_id, (label, unit, definition) in _KPI_DEFINITIONS.items():
-        kpis.append(
-            Kpi(
-                id=kpi_id,
-                label=label,
-                value=current[kpi_id],
-                previous_value=previous[kpi_id] if previous else None,
-                unit=unit,
-                definition=definition,
-            )
-        )
-    return kpis
+    return common.build_kpis(_KPI_DEFINITIONS, current, previous)
 
 
 def _period_values(row: Mapping[str, Any] | None) -> dict[str, float]:
-    revenue = _money(row["revenue"]) if row else 0.0
+    revenue = money(row["revenue"]) if row else 0.0
     orders = int(row["orders"]) if row else 0
     return {
         "revenue": revenue,
         "orders": float(orders),
-        "average_order_value": _money(Decimal(str(revenue)) / orders) if orders else 0.0,
+        "average_order_value": money(Decimal(str(revenue)) / orders) if orders else 0.0,
         "units": float(int(row["units"])) if row else 0.0,
         "customers": float(int(row["customers"])) if row else 0.0,
     }
@@ -410,26 +438,15 @@ def _period_values(row: Mapping[str, Any] | None) -> dict[str, float]:
 
 def build_monthly(rows: Sequence[Mapping[str, Any]], start: date, end: date) -> list[MonthlySales]:
     """One point per calendar month in the period; months without orders are real zeros."""
-    found = {(int(r["order_year"]), int(r["order_month"])): r for r in rows}
+    found = rows_by_month(rows)
     points: list[MonthlySales] = []
-    year, month = start.year, start.month
-    while (year, month) <= (end.year, end.month):
+    for year, month in iter_months(start, end):
         row = found.get((year, month))
         points.append(
             MonthlySales(
-                month=f"{year:04d}-{month:02d}",
-                revenue=_money(row["revenue"]) if row else 0.0,
+                month=month_key(year, month),
+                revenue=money(row["revenue"]) if row else 0.0,
                 orders=int(row["orders"]) if row else 0,
             )
         )
-        year, month = (year + 1, 1) if month == 12 else (year, month + 1)
     return points
-
-
-def _money(value: Decimal | float | int | None) -> float:
-    amount = value if isinstance(value, Decimal) else Decimal(str(value or 0))
-    return float(amount.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP))
-
-
-def _as_date(value: date | datetime) -> date:
-    return value.date() if isinstance(value, datetime) else value
