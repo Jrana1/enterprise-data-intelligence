@@ -1,16 +1,15 @@
 import { useQuery } from '@tanstack/react-query'
-import { useAuth } from 'react-oidc-context'
+import { useSession } from '../auth/session'
 import { appConfig } from '../config'
 import { apiGet } from '../services/apiClient'
 import type { CurrentUser } from '../types/api'
 
 export function useCurrentUser() {
-  const auth = useAuth()
-  const token = auth.user?.access_token
+  const { mode, accessToken, userKey } = useSession()
   return useQuery({
-    queryKey: ['me', auth.user?.profile.sub],
-    queryFn: ({ signal }) => apiGet<CurrentUser>(appConfig.apiBaseUrl, '/api/v1/me', token!, signal),
-    enabled: Boolean(token),
+    queryKey: ['me', userKey],
+    queryFn: ({ signal }) => apiGet<CurrentUser>(appConfig.apiBaseUrl, '/api/v1/me', accessToken, signal),
+    enabled: mode === 'dev' || Boolean(accessToken),
     staleTime: 60_000,
   })
 }

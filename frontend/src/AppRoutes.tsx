@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react'
+import { lazy, Suspense, type ReactNode } from 'react'
 import { Route, Routes } from 'react-router'
 import { AppLayout } from './components/AppLayout'
 import { RequirePermission } from './components/RequirePermission'
@@ -10,8 +10,11 @@ import { KnowledgeManagementPage } from './pages/KnowledgeManagement/KnowledgeMa
 import { OverviewPage } from './pages/Overview/OverviewPage'
 import { PurchasingPage } from './pages/Purchasing/PurchasingPage'
 import { QueryHistoryPage } from './pages/QueryHistory/QueryHistoryPage'
-import { SalesPage } from './pages/Sales/SalesPage'
+import type { AuthMode } from './config'
 import type { CurrentUser } from './types/api'
+
+// Dashboards pull in the charting library, so they load on demand.
+const SalesPage = lazy(() => import('./pages/Sales/SalesPage').then((m) => ({ default: m.SalesPage })))
 
 const PAGES: Record<string, ReactNode> = {
   '/': <OverviewPage />,
@@ -26,20 +29,29 @@ const PAGES: Record<string, ReactNode> = {
 
 interface Props {
   user: CurrentUser
-  onSignOut: () => void
+  authMode?: AuthMode
+  onSignOut?: () => void
 }
 
-export function AppRoutes({ user, onSignOut }: Props) {
+export function AppRoutes({ user, authMode = 'oidc', onSignOut }: Props) {
   return (
     <Routes>
-      <Route element={<AppLayout user={user} onSignOut={onSignOut} />}>
+      <Route element={<AppLayout user={user} authMode={authMode} onSignOut={onSignOut} />}>
         {NAV_ITEMS.map((item) => (
           <Route
             key={item.path}
             path={item.path}
             element={
               <RequirePermission granted={user.permissions} anyOf={item.anyOf}>
-                {PAGES[item.path]}
+                <Suspense
+                  fallback={
+                    <p role="status" className="text-sm text-slate-500">
+                      Loading…
+                    </p>
+                  }
+                >
+                  {PAGES[item.path]}
+                </Suspense>
               </RequirePermission>
             }
           />

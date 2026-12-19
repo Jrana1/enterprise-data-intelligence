@@ -18,4 +18,12 @@ describe('apiGet', () => {
     expect(error).toBeInstanceOf(ApiError)
     expect(error).toMatchObject({ status: 403, code: 'http_403', requestId: 'req-12345678' })
   })
+
+  it('omits the Authorization header without a token and drops empty query parameters', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(new Response('{}', { status: 200 }))
+    vi.stubGlobal('fetch', fetchMock)
+    await apiGet('http://api.test', '/x', null, undefined, { a: 1, b: null, c: undefined, d: '', e: 'x y' })
+    expect(fetchMock.mock.calls[0][0]).toBe('http://api.test/x?a=1&e=x+y')
+    expect(fetchMock.mock.calls[0][1].headers).not.toHaveProperty('Authorization')
+  })
 })

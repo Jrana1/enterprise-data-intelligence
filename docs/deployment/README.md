@@ -25,6 +25,9 @@ Both app URLs are derived from the environment's default domain, so the pipeline
 backend URL into the frontend image (`VITE_*` are build-time values) before the apps are updated.
 The backend runs with the default `EDI_ENVIRONMENT=local` until login is configured, because
 `staging`/`production` require `EDI_AUTH__*`; endpoints that need a token therefore fail closed.
+Consequences to fix together with login: `/docs` is public, and environment-based guards treat
+Azure as local (the dev sign-in bypass is additionally blocked by hosting-platform detection).
+The Sales dashboard API returns 503 in Azure until a database is configured.
 Not yet deployed: databases, login provider, Key Vault, Application Insights.
 
 **One-time bootstrap** (from a PC with `az login` as a subscription Owner). Creating the `AcrPull`

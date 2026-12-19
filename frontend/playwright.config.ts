@@ -18,6 +18,7 @@ export default defineConfig({
         reuseExistingServer: !process.env.CI,
         env: {
           VITE_API_BASE_URL: 'http://localhost:8000',
+          VITE_AUTH_MODE: 'oidc',
           VITE_OIDC_AUTHORITY: 'http://localhost:8080/realms/edi',
           VITE_OIDC_CLIENT_ID: 'edi-frontend',
         },

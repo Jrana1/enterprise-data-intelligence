@@ -8,12 +8,17 @@ environment variables (prefix ``EDI_``, nested delimiter ``__``), e.g.::
     EDI_SQL_MODEL__PROVIDER=mistral
 """
 
+import os
 from enum import StrEnum
 from functools import lru_cache
 from typing import Literal, Self
 
 from pydantic import AnyHttpUrl, BaseModel, Field, SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+# Environment variables set automatically by hosting platforms (Azure Container Apps, App Service,
+# Kubernetes). Their presence means "not a developer workstation", whatever EDI_ENVIRONMENT says.
+HOSTING_MARKERS = ("CONTAINER_APP_NAME", "WEBSITE_SITE_NAME", "KUBERNETES_SERVICE_HOST")
 
 
 class ModelRole(StrEnum):
@@ -79,6 +84,9 @@ class AuthSettings(BaseModel):
     roles_claim: str = "realm_access.roles"
     leeway_seconds: int = Field(default=30, ge=0, le=300)
     jwks_cache_seconds: int = Field(default=300, ge=0)
+    # Local development only: requests without a bearer token from loopback get a principal with
+    # these roles. Rejected unless EDI_ENVIRONMENT=local (see Settings validator).
+    dev_user_roles: list[str] = Field(default_factory=list, max_length=10)
 
     @property
     def is_configured(self) -> bool:
@@ -140,6 +148,17 @@ class Settings(BaseSettings):
 
     @model_validator(mode="after")
     def _validate_deployed_environments(self) -> Self:
+        if self.auth.dev_user_roles:
+            if self.environment != "local":
+                raise ValueError(
+                    "EDI_AUTH__DEV_USER_ROLES is only allowed when EDI_ENVIRONMENT=local"
+                )
+            hosted_on = [name for name in HOSTING_MARKERS if os.environ.get(name)]
+            if hosted_on:
+                raise ValueError(
+                    "EDI_AUTH__DEV_USER_ROLES is not allowed on a hosting platform "
+                    f"(detected {', '.join(hosted_on)})"
+                )
         if self.environment in {"staging", "production"}:
             if not self.auth.is_configured:
                 raise ValueError("EDI_AUTH__ISSUER_URL and EDI_AUTH__AUDIENCE are required")

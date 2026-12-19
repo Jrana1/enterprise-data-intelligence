@@ -5,7 +5,7 @@ Each phase: plan → implement → tests → run tests → code review → secur
 | Phase | Scope | Status |
 |---|---|---|
 | 1 | Architecture, Copilot instructions/skills/agents, quality tools, repo structure, Docker, auth + RBAC foundation, observability foundation | ✅ Done (Docker stack not yet started locally — see [setup.md](setup.md)) |
-| 2 | SQL Server + AdventureWorks restore, read-only logins/views, KPI definitions, dashboard APIs, Sales Dashboard | ⏳ Next |
+| 2 | SQL Server + AdventureWorks restore, read-only logins/views, KPI definitions, dashboard APIs, Sales Dashboard | 🚧 In progress — done: local restore script, central read-only executor, Sales KPI API (`/api/v1/dashboards/sales/*`) and Sales Dashboard page. Open: read-only logins/curated views, ODBC driver in the backend image, `database/metadata` |
 | 3 | Sales SQL Agent: schema metadata + glossary, SQLGlot validator, central executor, answer generation, Assistant page, Query History | ⏳ |
 | 4 | Jev router adapter (department + capability), authz gate, HR & Purchasing SQL agents, LangGraph orchestration | ⏳ |
 | 5 | pgvector schema, ingestion pipeline, embeddings, retrieval, Sales RAG Agent with citations, Knowledge Management page | ⏳ |
@@ -17,7 +17,7 @@ Each phase: plan → implement → tests → run tests → code review → secur
 
 ## Dependencies to add when the phase needs them
 
-- Phase 2: `sqlalchemy`, `pyodbc` (+ ODBC Driver 18 in the backend image), `alembic`
+- Phase 2: `sqlalchemy`, `pyodbc` (✅ added; driver loaded lazily, so images without ODBC Driver 18 still start), ODBC Driver 18 in the backend image, `alembic`
 - Phase 3: `sqlglot`, `langchain-core`, `langchain-mistralai`, `langgraph`
 - Phase 4: `typesafe-sdk` or direct `httpx` client (already installed)
 - Phase 5: `psycopg[binary]`, `pgvector`, `pypdf`, `python-docx`, `python-magic`/`filetype`

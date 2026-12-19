@@ -8,12 +8,17 @@ from fastapi import Depends, HTTPException, Request, status
 from fastapi.concurrency import run_in_threadpool
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
+from app.config import Settings
 from app.security.auth import AuthenticationError, AuthNotConfiguredError, TokenVerifier
 from app.security.permissions import Permission, Principal
 
 logger = logging.getLogger(__name__)
 
 _bearer = HTTPBearer(auto_error=False)
+_LOOPBACK_HOSTS = frozenset({"127.0.0.1", "::1"})
+_LOOPBACK_HOSTNAMES = frozenset({"localhost", "127.0.0.1", "::1"})
+_PROXY_HEADERS = ("forwarded", "x-forwarded-for", "x-forwarded-host", "x-real-ip")
+DEV_PRINCIPAL_SUBJECT = "local-dev-user"
 
 
 def get_token_verifier(request: Request) -> TokenVerifier:
@@ -21,7 +26,29 @@ def get_token_verifier(request: Request) -> TokenVerifier:
     return verifier
 
 
+def _local_dev_principal(request: Request) -> Principal | None:
+    """Principal for token-less local development, or None when the bypass does not apply.
+
+    Requires EDI_ENVIRONMENT=local, configured dev roles, a loopback peer, a loopback Host header
+    (defeats DNS rebinding) and no proxy headers (a same-host proxy or forwarder makes a remote
+    caller look local).
+    """
+    settings: Settings = request.app.state.settings
+    roles = settings.auth.dev_user_roles
+    if settings.environment != "local" or not roles:
+        return None
+    client_host = request.client.host if request.client else None
+    if client_host not in _LOOPBACK_HOSTS or request.url.hostname not in _LOOPBACK_HOSTNAMES:
+        return None
+    if any(header in request.headers for header in _PROXY_HEADERS):
+        return None
+    return Principal(
+        subject=DEV_PRINCIPAL_SUBJECT, username="local.developer", roles=frozenset(roles)
+    )
+
+
 async def get_current_principal(
+    request: Request,
     credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(_bearer)],
     verifier: Annotated[TokenVerifier, Depends(get_token_verifier)],
 ) -> Principal:
@@ -30,6 +57,10 @@ async def get_current_principal(
         detail="Not authenticated",
         headers={"WWW-Authenticate": "Bearer"},
     )
+    if credentials is None:
+        dev_principal = _local_dev_principal(request)
+        if dev_principal is not None:
+            return dev_principal
     if credentials is None or credentials.scheme.lower() != "bearer":
         raise unauthorized
     try:

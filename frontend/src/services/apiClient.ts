@@ -23,16 +23,28 @@ function isApiErrorBody(value: unknown): value is ApiErrorBody {
   )
 }
 
+export type QueryParams = Record<string, string | number | null | undefined>
+
+export function buildUrl(baseUrl: string, path: string, params?: QueryParams): string {
+  const search = new URLSearchParams()
+  for (const [key, value] of Object.entries(params ?? {})) {
+    if (value !== null && value !== undefined && value !== '') search.set(key, String(value))
+  }
+  const query = search.toString()
+  return `${baseUrl}${path}${query ? `?${query}` : ''}`
+}
+
+/** GET JSON from the API. `accessToken` is null only in local development sign-in mode. */
 export async function apiGet<T>(
   baseUrl: string,
   path: string,
-  accessToken: string,
+  accessToken: string | null,
   signal?: AbortSignal,
+  params?: QueryParams,
 ): Promise<T> {
-  const response = await fetch(`${baseUrl}${path}`, {
-    headers: { Authorization: `Bearer ${accessToken}`, Accept: 'application/json' },
-    signal,
-  })
+  const headers: Record<string, string> = { Accept: 'application/json' }
+  if (accessToken) headers.Authorization = `Bearer ${accessToken}`
+  const response = await fetch(buildUrl(baseUrl, path, params), { headers, signal })
   if (!response.ok) {
     const body: unknown = await response.json().catch(() => null)
     if (isApiErrorBody(body)) {
