@@ -29,4 +29,7 @@ export const appConfig = {
   authMode,
   oidcAuthority: authMode === 'oidc' ? required('VITE_OIDC_AUTHORITY') : '',
   oidcClientId: authMode === 'oidc' ? required('VITE_OIDC_CLIENT_ID') : '',
+  // Must include the API scope for providers such as Microsoft Entra ID, otherwise the access token
+  // is issued for another audience and the API rejects it. Keycloak works with the default.
+  oidcScope: readEnv('VITE_OIDC_SCOPE') ?? 'openid profile email',
 } as const

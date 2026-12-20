@@ -23,13 +23,15 @@ configured through a git-ignored `backend.hcl`). It creates, in `rg-edi-dev`:
 
 Both app URLs are derived from the environment's default domain, so the pipeline can bake the
 backend URL into the frontend image (`VITE_*` are build-time values) before the apps are updated.
-The backend runs with the default `EDI_ENVIRONMENT=local` until login is configured, because
-`staging`/`production` require `EDI_AUTH__*`; endpoints that need a token therefore fail closed.
-Consequences to fix together with login: `/docs` is public, and environment-based guards treat
-Azure as local (the dev sign-in bypass is additionally blocked by hosting-platform detection).
+Login uses Microsoft Entra ID: the backend runs with `EDI_ENVIRONMENT=staging` (identity provider
+required, `/docs` disabled, dev sign-in impossible) and validates v2.0 access tokens from the
+tenant (`entra_tenant_id`, audience `entra_api_client_id` in `env/dev.tfvars`, roles from the
+`roles` claim). The frontend is built with the Entra authority, the `edi-frontend` client ID and
+the scope `api://<edi-api>/access` (pipeline variables `oidc*`; identifiers, not secrets). App
+registrations, app roles and role assignments are managed in the Entra portal.
 The dashboard APIs (Overview, Sales, HR, Purchasing) return 503 in Azure until a database is
 configured.
-Not yet deployed: databases, login provider, Key Vault, Application Insights.
+Not yet deployed: databases, Key Vault, Application Insights.
 
 **One-time bootstrap** (from a PC with `az login` as a subscription Owner). Creating the `AcrPull`
 role assignment needs role-assignment rights that the pipeline identity does not have, and the

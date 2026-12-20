@@ -7,7 +7,7 @@ const oidcConfig = {
   client_id: appConfig.oidcClientId,
   redirect_uri: window.location.origin,
   post_logout_redirect_uri: window.location.origin,
-  scope: 'openid profile email',
+  scope: appConfig.oidcScope,
   onSigninCallback: () => {
     window.history.replaceState({}, document.title, window.location.pathname)
   },

@@ -66,6 +66,27 @@ $env:VITE_OIDC_CLIENT_ID="edi-frontend"
 npm run dev
 ```
 
+## 4b. Sign in with Microsoft Entra ID locally
+
+Prerequisites (portal): app registrations `edi-api` (scope `access`, app roles with the values in
+`backend/app/security/permissions.py`, v2 access tokens) and `edi-frontend` (SPA redirect URI
+`http://localhost:5173`, delegated permission `edi-api/access`), and your user assigned to roles on
+the `edi-api` enterprise application.
+
+- `backend/.env`: `EDI_AUTH__ISSUER_URL`, `EDI_AUTH__JWKS_URL`, `EDI_AUTH__AUDIENCE`,
+  `EDI_AUTH__ROLES_CLAIM=roles` as in `.env.example`; leave `EDI_AUTH__DEV_USER_ROLES` unset.
+- `frontend/.env.local`:
+  ```dotenv
+  VITE_API_BASE_URL=http://localhost:8000
+  VITE_AUTH_MODE=oidc
+  VITE_OIDC_AUTHORITY=https://login.microsoftonline.com/<tenant-id>/v2.0
+  VITE_OIDC_CLIENT_ID=<edi-frontend client ID>
+  VITE_OIDC_SCOPE=openid profile offline_access api://<edi-api client ID>/access
+  ```
+  `VITE_OIDC_SCOPE` must contain the API scope; otherwise Entra issues a token for Microsoft Graph
+  and the API answers 401. The page must be served from exactly `http://localhost:5173` (the
+  registered redirect URI). Restart `npm run dev` after changing `.env.local`.
+
 ## 5. Sales Dashboard on one machine without Docker or Keycloak
 
 For a PC with a local SQL Server (see 2b) but no identity provider:
