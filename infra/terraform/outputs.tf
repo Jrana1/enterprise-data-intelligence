@@ -21,3 +21,16 @@ output "backend_url" {
 output "frontend_url" {
   value = local.frontend_url
 }
+
+output "sql_server_fqdn" {
+  value = azurerm_mssql_server.main.fully_qualified_domain_name
+}
+
+output "sql_database_name" {
+  value = azurerm_mssql_database.main.name
+}
+
+output "sql_admin_password" {
+  value     = random_password.sql_admin.result
+  sensitive = true
+}

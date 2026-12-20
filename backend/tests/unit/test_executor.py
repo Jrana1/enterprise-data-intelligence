@@ -10,6 +10,7 @@ from app.config import DatabaseSettings
 from app.database.executor import (
     DataSourceUnavailableError,
     QueryExecutionError,
+    QueryResult,
     ReadOnlySqlExecutor,
     check_read_only,
 )
@@ -112,3 +113,69 @@ async def test_driver_errors_are_mapped_to_generic_error_without_details():
     with pytest.raises(QueryExecutionError) as excinfo:
         await _sqlite_executor().fetch_all(text("SELECT a FROM secret_table_name"))
     assert str(excinfo.value) == "Query failed"
+
+
+def _counting_executor(monkeypatch, **settings):
+    executor = ReadOnlySqlExecutor(DatabaseSettings(mssql_dsn=SecretStr("sqlite://"), **settings))
+    calls = []
+    original = executor._run
+
+    def counting_run(statement, params, limit):
+        calls.append(params)
+        return original(statement, params, limit)
+
+    monkeypatch.setattr(executor, "_run", counting_run)
+    return executor, calls
+
+
+async def test_result_cache_is_disabled_by_default(monkeypatch):
+    executor, calls = _counting_executor(monkeypatch)
+    for _ in range(2):
+        await executor.fetch_all(text("SELECT :v AS v"), {"v": 1})
+    assert len(calls) == 2
+
+
+async def test_result_cache_reuses_identical_queries_only(monkeypatch):
+    executor, calls = _counting_executor(monkeypatch, result_cache_seconds=60)
+    first = await executor.fetch_all(text("SELECT :v AS v"), {"v": 1})
+    second = await executor.fetch_all(text("SELECT :v AS v"), {"v": 1})
+    other = await executor.fetch_all(text("SELECT :v AS v"), {"v": 2})
+    assert first.rows == second.rows == [{"v": 1}]
+    assert other.rows == [{"v": 2}]
+    assert len(calls) == 2
+
+
+async def test_failed_queries_are_not_cached(monkeypatch):
+    executor, calls = _counting_executor(monkeypatch, result_cache_seconds=60)
+    for _ in range(2):
+        with pytest.raises(QueryExecutionError):
+            await executor.fetch_all(text("SELECT a FROM missing_table"))
+    assert len(calls) == 2
+
+
+def test_concurrent_queries_are_capped(monkeypatch):
+    executor = ReadOnlySqlExecutor(
+        DatabaseSettings(mssql_dsn=SecretStr("sqlite://"), max_concurrent_queries=2)
+    )
+    active, peak, lock = 0, 0, threading.Lock()
+
+    def slow_run(statement, params, limit):
+        nonlocal active, peak
+        with lock:
+            active += 1
+            peak = max(peak, active)
+        time.sleep(0.05)
+        with lock:
+            active -= 1
+        return QueryResult(rows=[], truncated=False)
+
+    monkeypatch.setattr(executor, "_run", slow_run)
+    threads = [
+        threading.Thread(target=executor._fetch_all_sync, args=(text("SELECT 1"), {"i": i}, 10))
+        for i in range(6)
+    ]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+    assert peak == 2

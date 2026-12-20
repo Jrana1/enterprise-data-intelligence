@@ -115,6 +115,10 @@ stages:
                 # Separate task so Terraform gets a fresh OIDC token after the (slow) image builds.
                 - task: AzureCLI@2
                   displayName: Terraform apply
+                  env:
+                    # Secret pipeline variable (Pipelines > Edit > Variables > Keep this value secret).
+                    # Secrets are only visible to steps that map them explicitly.
+                    SQL_READER_PASSWORD: $(SQL_READER_PASSWORD)
                   inputs:
                     azureSubscription: $(serviceConnection)
                     scriptType: bash
@@ -122,6 +126,12 @@ stages:
                     addSpnToEnvironment: true
                     inlineScript: |
                       set -euo pipefail
+                      # An undefined variable arrives as the literal macro text, which starts with "$(".
+                      if [[ -n "${SQL_READER_PASSWORD:-}" && "$SQL_READER_PASSWORD" != '$('* ]]; then
+                        export TF_VAR_sql_reader_password="$SQL_READER_PASSWORD"
+                      else
+                        echo "##vso[task.logissue type=warning]SQL_READER_PASSWORD is not set: the backend is deployed without a database connection."
+                      fi
                       source pipelines/scripts/terraform-init.sh
                       terraform -chdir=infra/terraform apply -input=false -auto-approve \
                         -var-file=env/dev.tfvars \

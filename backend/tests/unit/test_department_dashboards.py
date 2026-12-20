@@ -231,6 +231,8 @@ def test_department_queries_pass_the_read_only_guard_and_avoid_pii_tables(module
         assert "PERSON." not in statement.text.upper()
         for column in ("NationalIDNumber", "LoginID", "BirthDate", "MaritalStatus"):
             assert column not in statement.text
+        # Query hints belong at the very end of a statement, never inside it.
+        assert "RECOMPILE" not in statement.text.rstrip().removesuffix("OPTION (RECOMPILE)")
 
 
 @pytest.mark.parametrize(

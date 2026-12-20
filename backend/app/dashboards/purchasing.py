@@ -18,6 +18,7 @@ from app.dashboards import common
 from app.dashboards.common import (
     CURRENCY,
     DATA_SOURCE,
+    RECOMPILE,
     DateRange,
     DepartmentOverview,
     Kpi,
@@ -164,25 +165,29 @@ _PERIOD = "WHERE h.OrderDate >= :start AND h.OrderDate < :end_exclusive" + _OPTI
 _NOT_REJECTED = f"  AND h.Status <> {REJECTED_STATUS}\n"
 
 _KPI_SQL = text(
+    # Order lines are aggregated per purchase order first (cheaper than DISTINCT over all lines).
     """
-SELECT x.period,
-       SUM(x.LineTotal) AS spend,
-       COUNT(DISTINCT x.PurchaseOrderID) AS orders,
-       COUNT(DISTINCT x.VendorID) AS vendors,
-       SUM(x.ReceivedQty) AS received,
-       SUM(x.RejectedQty) AS rejected
+SELECT o.period,
+       SUM(o.spend) AS spend,
+       COUNT(*) AS orders,
+       COUNT(DISTINCT o.VendorID) AS vendors,
+       SUM(o.received) AS received,
+       SUM(o.rejected) AS rejected
 FROM (
   SELECT CASE WHEN h.OrderDate >= :start THEN 'current' ELSE 'previous' END AS period,
-         h.PurchaseOrderID, h.VendorID, d.LineTotal, d.ReceivedQty, d.RejectedQty
+         h.PurchaseOrderID, h.VendorID, SUM(d.LineTotal) AS spend,
+         SUM(d.ReceivedQty) AS received, SUM(d.RejectedQty) AS rejected
 """
     + _FROM
     + "WHERE h.OrderDate >= :previous_start AND h.OrderDate < :end_exclusive"
     + _OPTIONAL_FILTERS
     + _NOT_REJECTED
     + """
-) AS x
-GROUP BY x.period
+  GROUP BY h.PurchaseOrderID, h.VendorID, h.OrderDate
+) AS o
+GROUP BY o.period
 """
+    + RECOMPILE
 )
 
 _MONTHLY_SQL = text(
@@ -197,6 +202,7 @@ SELECT YEAR(h.OrderDate) AS order_year, MONTH(h.OrderDate) AS order_month,
 GROUP BY YEAR(h.OrderDate), MONTH(h.OrderDate)
 ORDER BY order_year, order_month
 """
+    + RECOMPILE
 )
 
 _VENDOR_SQL = text(
@@ -212,6 +218,7 @@ SELECT TOP ({TOP_VENDORS}) v.BusinessEntityID AS vendor_id, v.Name AS vendor,
 GROUP BY v.BusinessEntityID, v.Name
 ORDER BY spend DESC
 """
+    + RECOMPILE
 )
 
 _CATEGORY_SQL = text(
@@ -226,6 +233,7 @@ SELECT c.ProductCategoryID AS category_id, COALESCE(c.Name, 'Uncategorized') AS 
 GROUP BY c.ProductCategoryID, c.Name
 ORDER BY spend DESC
 """
+    + RECOMPILE
 )
 
 _SHIP_METHOD_SQL = text(
@@ -241,6 +249,7 @@ SELECT sm.Name AS ship_method, SUM(d.LineTotal) AS spend,
 GROUP BY sm.Name
 ORDER BY spend DESC
 """
+    + RECOMPILE
 )
 
 # All statuses, including rejected orders, to show the approval pipeline.
@@ -254,6 +263,7 @@ SELECT h.Status AS status, COUNT(DISTINCT h.PurchaseOrderID) AS orders, SUM(d.Li
 GROUP BY h.Status
 ORDER BY h.Status
 """
+    + RECOMPILE
 )
 
 _VENDOR_OPTIONS_SQL = text(

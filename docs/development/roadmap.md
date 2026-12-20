@@ -5,7 +5,7 @@ Each phase: plan → implement → tests → run tests → code review → secur
 | Phase | Scope | Status |
 |---|---|---|
 | 1 | Architecture, Copilot instructions/skills/agents, quality tools, repo structure, Docker, auth + RBAC foundation, observability foundation | ✅ Done (Docker stack not yet started locally — see [setup.md](setup.md)) |
-| 2 | SQL Server + AdventureWorks restore, read-only logins/views, KPI definitions, dashboard APIs, Sales Dashboard | 🚧 In progress — done: local restore script, central read-only executor, Sales KPI API (`/api/v1/dashboards/sales/*`) and Sales Dashboard page. Open: read-only logins/curated views, ODBC driver in the backend image, `database/metadata` |
+| 2 | SQL Server + AdventureWorks restore, read-only logins/views, KPI definitions, dashboard APIs, Sales Dashboard | 🚧 In progress — done: local restore script, central read-only executor, Sales KPI API (`/api/v1/dashboards/sales/*`) and Sales Dashboard page, Azure SQL with a read-only contained user, ODBC Driver 18 in the backend image. Open: per-department logins/curated views, `database/metadata` |
 | 3 | Sales SQL Agent: schema metadata + glossary, SQLGlot validator, central executor, answer generation, Assistant page, Query History | ⏳ |
 | 4 | Jev router adapter (department + capability), authz gate, HR & Purchasing SQL agents, LangGraph orchestration | ⏳ |
 | 5 | pgvector schema, ingestion pipeline, embeddings, retrieval, Sales RAG Agent with citations, Knowledge Management page | ⏳ |
