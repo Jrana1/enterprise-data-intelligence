@@ -1,20 +1,20 @@
-import { render, screen, within } from '@testing-library/react'
-import { MemoryRouter } from 'react-router'
-import { describe, expect, it, vi } from 'vitest'
+import { screen, within } from '@testing-library/react'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { AppRoutes } from '../../src/AppRoutes'
 import type { CurrentUser, Permission } from '../../src/types/api'
+import { mockApi, renderWithProviders } from './testUtils'
 
 function user(permissions: Permission[]): CurrentUser {
   return { subject: 'u1', username: 'alice', roles: [], permissions, departments: [] }
 }
 
 function renderAt(path: string, permissions: Permission[]) {
-  return render(
-    <MemoryRouter initialEntries={[path]}>
-      <AppRoutes user={user(permissions)} onSignOut={vi.fn()} />
-    </MemoryRouter>,
-  )
+  // Dashboard pages load data; navigation tests only need the shell, so the API answers 404.
+  mockApi({})
+  return renderWithProviders(<AppRoutes user={user(permissions)} onSignOut={vi.fn()} />, path)
 }
+
+afterEach(() => vi.unstubAllGlobals())
 
 describe('AppRoutes', () => {
   it('shows only navigation entries the user is permitted to see', () => {

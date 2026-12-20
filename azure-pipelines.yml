@@ -15,9 +15,11 @@ variables:
   TF_STATE_SA: stedijr2026tfstate
   terraformVersion: 1.17.3
   imageTag: $(Build.BuildId)
-  # Login is not configured in Azure yet; the frontend build only needs syntactically valid values.
-  oidcAuthority: https://login.invalid/edi
-  oidcClientId: edi-frontend
+  # Microsoft Entra ID (identifiers, not secrets). The SPA uses Authorization Code + PKCE.
+  oidcAuthority: https://login.microsoftonline.com/3aa29a88-98e4-474a-be15-b2735a219a04/v2.0
+  oidcClientId: 381b8cf3-62f5-470e-92f3-9b235a2f316e
+  # offline_access lets the SPA renew tokens with a refresh token instead of a hidden iframe.
+  oidcScope: openid profile offline_access api://662835bf-519e-436a-9b48-ae610ccdc51f/access
 
 stages:
   - stage: CI
@@ -103,6 +105,7 @@ stages:
                         --build-arg VITE_API_BASE_URL="$BACKEND_URL" \
                         --build-arg VITE_OIDC_AUTHORITY="$(oidcAuthority)" \
                         --build-arg VITE_OIDC_CLIENT_ID="$(oidcClientId)" \
+                        --build-arg VITE_OIDC_SCOPE="$(oidcScope)" \
                         frontend
                       docker push "$LOGIN_SERVER/edi-backend:$(imageTag)"
                       docker push "$LOGIN_SERVER/edi-frontend:$(imageTag)"

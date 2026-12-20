@@ -65,6 +65,27 @@ resource "azurerm_container_app" "backend" {
         name  = "EDI_LOG_LEVEL"
         value = "INFO"
       }
+      # staging requires a configured identity provider and disables /docs and the dev sign-in.
+      env {
+        name  = "EDI_ENVIRONMENT"
+        value = "staging"
+      }
+      env {
+        name  = "EDI_AUTH__ISSUER_URL"
+        value = "https://login.microsoftonline.com/${var.entra_tenant_id}/v2.0"
+      }
+      env {
+        name  = "EDI_AUTH__JWKS_URL"
+        value = "https://login.microsoftonline.com/${var.entra_tenant_id}/discovery/v2.0/keys"
+      }
+      env {
+        name  = "EDI_AUTH__AUDIENCE"
+        value = var.entra_api_client_id
+      }
+      env {
+        name  = "EDI_AUTH__ROLES_CLAIM"
+        value = "roles"
+      }
 
       liveness_probe {
         transport = "HTTP"

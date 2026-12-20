@@ -29,6 +29,21 @@ docker compose up -d --build
 
 Demo users (password = `EDI_DEMO_USER_PASSWORD`): `alice.sales`, `henry.hr`, `paula.purchasing`, `erin.exec`.
 
+## 2b. AdventureWorks on a local SQL Server (no Docker)
+
+On a PC with a local SQL Server 2022 instance (e.g. Developer Edition) and `sqlcmd`, restore the
+official sample with Windows authentication (requires sysadmin or dbcreator):
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\database\adventureworks\restore-local.ps1
+# options: -Server "localhost\SQLEXPRESS"  -Database AdventureWorks2022  -Replace
+```
+
+The script downloads `AdventureWorks2022.bak` (git-ignored) from Microsoft's `sql-server-samples`
+release, grants the SQL Server service account read access and restores it. It is a no-op if the
+database already exists. This instance listens on port 1433, which conflicts with the `mssql`
+compose service — stop one of them before using the other.
+
 ## 3. Backend without Docker
 
 ```powershell
@@ -50,6 +65,55 @@ $env:VITE_OIDC_AUTHORITY="http://localhost:8080/realms/edi"
 $env:VITE_OIDC_CLIENT_ID="edi-frontend"
 npm run dev
 ```
+
+## 4b. Sign in with Microsoft Entra ID locally
+
+Prerequisites (portal): app registrations `edi-api` (scope `access`, app roles with the values in
+`backend/app/security/permissions.py`, v2 access tokens) and `edi-frontend` (SPA redirect URI
+`http://localhost:5173`, delegated permission `edi-api/access`), and your user assigned to roles on
+the `edi-api` enterprise application.
+
+- `backend/.env`: `EDI_AUTH__ISSUER_URL`, `EDI_AUTH__JWKS_URL`, `EDI_AUTH__AUDIENCE`,
+  `EDI_AUTH__ROLES_CLAIM=roles` as in `.env.example`; leave `EDI_AUTH__DEV_USER_ROLES` unset.
+- `frontend/.env.local`:
+  ```dotenv
+  VITE_API_BASE_URL=http://localhost:8000
+  VITE_AUTH_MODE=oidc
+  VITE_OIDC_AUTHORITY=https://login.microsoftonline.com/<tenant-id>/v2.0
+  VITE_OIDC_CLIENT_ID=<edi-frontend client ID>
+  VITE_OIDC_SCOPE=openid profile offline_access api://<edi-api client ID>/access
+  ```
+  `VITE_OIDC_SCOPE` must contain the API scope; otherwise Entra issues a token for Microsoft Graph
+  and the API answers 401. The page must be served from exactly `http://localhost:5173` (the
+  registered redirect URI). Restart `npm run dev` after changing `.env.local`.
+
+## 5. Sales Dashboard on one machine without Docker or Keycloak
+
+For a PC with a local SQL Server (see 2b) but no identity provider:
+
+1. `backend/.env`: set `EDI_ENVIRONMENT=local`, `EDI_DATABASE__MSSQL_DSN=...` (local Windows-auth
+   example in `.env.example`) and `EDI_AUTH__DEV_USER_ROLES=["sales_analyst"]`. Use
+   `["executive"]` for all departments plus the cross-department comparison, and add
+   `"hr_manager"` to see the confidential HR pay and gender aggregates.
+2. `frontend/.env.local` (git-ignored by `*.local`):
+   ```dotenv
+   VITE_API_BASE_URL=http://localhost:8000
+   VITE_AUTH_MODE=dev
+   ```
+3. Start the backend bound to loopback and the Vite dev server, then open http://localhost:5173
+   (Overview, Sales, Human Resources and Purchasing dashboards):
+   ```powershell
+   cd backend; .\.venv\Scripts\python.exe -m uvicorn app.main:create_app --factory --host 127.0.0.1 --port 8000
+   cd frontend; npm run dev
+   ```
+
+Safeguards: the backend refuses to start with dev roles unless `EDI_ENVIRONMENT=local` and no
+hosting platform is detected, and only applies them to token-less requests from `127.0.0.1`/`::1`
+with a loopback `Host` header and no proxy headers (so not via Docker port mapping, DNS rebinding
+or a forwarding proxy). Other processes and users on the same machine can still use it. The
+frontend honours `VITE_AUTH_MODE=dev` only on the Vite dev server, never in a production build. A
+yellow banner is shown while this mode is active. The dashboard reads with your Windows login in
+this setup — use a read-only SQL login anywhere else.
 
 ## Quality gates
 

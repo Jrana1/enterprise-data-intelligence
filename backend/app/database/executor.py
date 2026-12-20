@@ -1,0 +1,160 @@
+"""Central, read-only SQL Server executor.
+
+Every SQL statement against AdventureWorks runs through :class:`ReadOnlySqlExecutor`: dashboards
+today, the Text-to-SQL agents later. It applies a per-statement timeout and a row cap, never
+commits, and maps driver errors to generic exceptions so database messages never reach API
+responses.
+
+The statement guard below is a cheap first line of defence for code-defined queries (single
+SELECT/WITH statement, no comments, no write/exec keywords). It is NOT a SQL validator: model
+generated SQL must additionally pass SQLGlot validation (Phase 3), and least privilege is enforced
+by the read-only, department-scoped database login in ``EDI_DATABASE__MSSQL_DSN``.
+"""
+
+import logging
+import re
+import threading
+import time
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
+from typing import Any, Protocol
+
+from fastapi.concurrency import run_in_threadpool
+from sqlalchemy import Engine, create_engine, event
+from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.sql.elements import TextClause
+
+from app.config import DatabaseSettings
+
+logger = logging.getLogger(__name__)
+
+_READ_ONLY_START = re.compile(r"^\s*(SELECT|WITH)\b", re.IGNORECASE)
+_FORBIDDEN = re.compile(
+    r";|--|/\*|\b(INSERT|UPDATE|DELETE|MERGE|INTO|EXEC|EXECUTE|DROP|ALTER|CREATE|TRUNCATE|GRANT"
+    r"|REVOKE|DENY|BACKUP|RESTORE|DBCC|SHUTDOWN|WAITFOR|BULK|OPENROWSET|OPENQUERY|OPENDATASOURCE"
+    r"|OPENXML|XP_\w*|SP_\w*)\b",
+    re.IGNORECASE,
+)
+
+
+class DataSourceUnavailableError(Exception):
+    """No usable SQL Server connection is configured (missing DSN, invalid DSN or driver)."""
+
+
+class QueryExecutionError(Exception):
+    """A query failed. The message is generic; details are only logged by type."""
+
+
+@dataclass(frozen=True)
+class QueryResult:
+    rows: Sequence[Mapping[str, Any]]
+    truncated: bool
+
+
+class SqlExecutor(Protocol):
+    """What services depend on; lets tests substitute an in-memory executor."""
+
+    async def fetch_all(
+        self,
+        statement: TextClause,
+        params: Mapping[str, Any] | None = None,
+        *,
+        max_rows: int | None = None,
+    ) -> QueryResult: ...
+
+
+def check_read_only(sql: str) -> None:
+    """Reject anything but a single comment-free SELECT/WITH without write/exec keywords."""
+    if not _READ_ONLY_START.match(sql) or _FORBIDDEN.search(sql):
+        raise ValueError("Only single read-only SELECT/WITH statements may be executed")
+
+
+class ReadOnlySqlExecutor:
+    def __init__(self, settings: DatabaseSettings) -> None:
+        self._settings = settings
+        self._engine: Engine | None = None
+        self._engine_lock = threading.Lock()
+
+    @property
+    def is_configured(self) -> bool:
+        return self._settings.mssql_dsn is not None
+
+    def _get_engine(self) -> Engine:
+        # Queries run concurrently in worker threads; create exactly one engine (and pool).
+        with self._engine_lock:
+            if self._engine is None:
+                self._engine = self._create_engine()
+            return self._engine
+
+    def _create_engine(self) -> Engine:
+        dsn = self._settings.mssql_dsn
+        if dsn is None:
+            raise DataSourceUnavailableError("SQL Server is not configured")
+        # Created lazily so the API still starts where no database is configured, e.g. images
+        # without the ODBC driver.
+        try:
+            engine = create_engine(dsn.get_secret_value(), pool_pre_ping=True)
+        except (SQLAlchemyError, ImportError) as exc:
+            logger.error(
+                "SQL Server engine could not be created", extra={"error_type": type(exc).__name__}
+            )
+            raise DataSourceUnavailableError("SQL Server is not usable") from exc
+        timeout = self._settings.query_timeout_seconds
+
+        @event.listens_for(engine, "connect")
+        def _set_query_timeout(dbapi_connection: Any, _record: Any) -> None:
+            # pyodbc: per-statement timeout in seconds for every cursor of this connection.
+            if hasattr(dbapi_connection, "timeout"):
+                dbapi_connection.timeout = timeout
+
+        return engine
+
+    async def fetch_all(
+        self,
+        statement: TextClause,
+        params: Mapping[str, Any] | None = None,
+        *,
+        max_rows: int | None = None,
+    ) -> QueryResult:
+        check_read_only(statement.text)
+        limit = min(max_rows or self._settings.max_result_rows, self._settings.max_result_rows)
+        return await run_in_threadpool(self._fetch_all_sync, statement, dict(params or {}), limit)
+
+    def _fetch_all_sync(
+        self, statement: TextClause, params: dict[str, Any], limit: int
+    ) -> QueryResult:
+        engine = self._get_engine()
+        started = time.perf_counter()
+        try:
+            with engine.connect() as connection:
+                try:
+                    result = connection.execute(statement, params)
+                    rows = [dict(row) for row in result.mappings().fetchmany(limit + 1)]
+                finally:
+                    connection.rollback()
+        except SQLAlchemyError as exc:
+            logger.error(
+                "SQL query failed",
+                extra={"error_type": type(exc).__name__, "duration_ms": _elapsed_ms(started)},
+            )
+            raise QueryExecutionError("Query failed") from exc
+        truncated = len(rows) > limit
+        logger.debug(
+            "SQL query executed",
+            extra={
+                "row_count": min(len(rows), limit),
+                "truncated": truncated,
+                "duration_ms": _elapsed_ms(started),
+            },
+        )
+        return QueryResult(rows=rows[:limit], truncated=truncated)
+
+    def dispose(self) -> None:
+        with self._engine_lock:
+            if self._engine is not None:
+                self._engine.dispose()
+                self._engine = None
+
+
+def _elapsed_ms(started: float) -> int:
+    return round((time.perf_counter() - started) * 1000)
