@@ -18,6 +18,7 @@ from app.dashboards import common
 from app.dashboards.common import (
     CURRENCY,
     DATA_SOURCE,
+    RECOMPILE,
     DashboardAccessDeniedError,
     DateRange,
     DepartmentOverview,
@@ -164,23 +165,26 @@ _OPTIONAL_FILTERS = """
 _CURRENT_PERIOD = "WHERE h.OrderDate >= :start AND h.OrderDate < :end_exclusive" + _OPTIONAL_FILTERS
 
 _KPI_SQL = text(
+    # Order lines are aggregated per order first: far cheaper than DISTINCT counts over all lines.
     """
-SELECT x.period,
-       SUM(x.LineTotal) AS revenue,
-       COUNT(DISTINCT x.SalesOrderID) AS orders,
-       SUM(x.OrderQty) AS units,
-       COUNT(DISTINCT x.CustomerID) AS customers
+SELECT o.period,
+       SUM(o.revenue) AS revenue,
+       COUNT(*) AS orders,
+       SUM(o.units) AS units,
+       COUNT(DISTINCT o.CustomerID) AS customers
 FROM (
   SELECT CASE WHEN h.OrderDate >= :start THEN 'current' ELSE 'previous' END AS period,
-         h.SalesOrderID, h.CustomerID, d.LineTotal, d.OrderQty
+         h.SalesOrderID, h.CustomerID, SUM(d.LineTotal) AS revenue, SUM(d.OrderQty) AS units
 """
     + _FROM
     + "WHERE h.OrderDate >= :previous_start AND h.OrderDate < :end_exclusive"
     + _OPTIONAL_FILTERS
     + """
-) AS x
-GROUP BY x.period
+  GROUP BY h.SalesOrderID, h.CustomerID, h.OrderDate
+) AS o
+GROUP BY o.period
 """
+    + RECOMPILE
 )
 
 _MONTHLY_SQL = text(
@@ -194,6 +198,7 @@ SELECT YEAR(h.OrderDate) AS order_year, MONTH(h.OrderDate) AS order_month,
 GROUP BY YEAR(h.OrderDate), MONTH(h.OrderDate)
 ORDER BY order_year, order_month
 """
+    + RECOMPILE
 )
 
 _TERRITORY_SQL = text(
@@ -208,6 +213,7 @@ SELECT t.TerritoryID AS territory_id, t.Name AS territory, t.[Group] AS territor
 GROUP BY t.TerritoryID, t.Name, t.[Group]
 ORDER BY revenue DESC
 """
+    + RECOMPILE
 )
 
 _CATEGORY_SQL = text(
@@ -221,6 +227,7 @@ SELECT c.ProductCategoryID AS category_id, COALESCE(c.Name, 'Uncategorized') AS 
 GROUP BY c.ProductCategoryID, c.Name
 ORDER BY revenue DESC
 """
+    + RECOMPILE
 )
 
 _CHANNEL_SQL = text(
@@ -233,6 +240,7 @@ SELECT h.OnlineOrderFlag AS online,
     + """
 GROUP BY h.OnlineOrderFlag
 """
+    + RECOMPILE
 )
 
 _TOP_PRODUCTS_SQL = text(
@@ -247,6 +255,7 @@ SELECT TOP ({TOP_PRODUCTS}) p.ProductID AS product_id, p.Name AS product,
 GROUP BY p.ProductID, p.Name, c.Name
 ORDER BY revenue DESC
 """
+    + RECOMPILE
 )
 
 _TERRITORY_OPTIONS_SQL = text(

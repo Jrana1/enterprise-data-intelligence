@@ -33,6 +33,14 @@ resource "azurerm_container_app" "backend" {
     identity = azurerm_user_assigned_identity.apps.id
   }
 
+  dynamic "secret" {
+    for_each = local.has_sql_reader ? [1] : []
+    content {
+      name  = "mssql-dsn"
+      value = local.mssql_dsn
+    }
+  }
+
   ingress {
     external_enabled = true
     target_port      = 8000
@@ -85,6 +93,27 @@ resource "azurerm_container_app" "backend" {
       env {
         name  = "EDI_AUTH__ROLES_CLAIM"
         value = "roles"
+      }
+      dynamic "env" {
+        for_each = local.has_sql_reader ? [1] : []
+        content {
+          name        = "EDI_DATABASE__MSSQL_DSN"
+          secret_name = "mssql-dsn"
+        }
+      }
+      # Azure SQL Basic (5 DTU): few concurrent queries, generous timeout, and cached results for
+      # the read-only sample data so repeat dashboard loads do not hit the database.
+      env {
+        name  = "EDI_DATABASE__MAX_CONCURRENT_QUERIES"
+        value = "3"
+      }
+      env {
+        name  = "EDI_DATABASE__QUERY_TIMEOUT_SECONDS"
+        value = "60"
+      }
+      env {
+        name  = "EDI_DATABASE__RESULT_CACHE_SECONDS"
+        value = "900"
       }
 
       liveness_probe {

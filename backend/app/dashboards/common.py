@@ -15,6 +15,10 @@ DEFAULT_PERIOD_MONTHS = 12
 
 KpiUnit = Literal["USD", "count", "years", "percent"]
 
+# Appended to queries with optional filters (`CAST(:p AS int) IS NULL OR col = :p`): compiling for
+# the actual values lets SQL Server drop the unused branches; much faster on small Azure SQL tiers.
+RECOMPILE = "OPTION (RECOMPILE)\n"
+
 
 class DashboardAccessDeniedError(Exception):
     """Raised when a principal reaches a service without the required permission."""

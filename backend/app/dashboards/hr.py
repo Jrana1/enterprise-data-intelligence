@@ -21,6 +21,7 @@ from sqlalchemy import text
 from app.dashboards import common
 from app.dashboards.common import (
     DATA_SOURCE,
+    RECOMPILE,
     DepartmentOverview,
     Kpi,
     KpiDefinition,
@@ -178,6 +179,7 @@ SELECT COUNT(*) AS headcount,
          AS previous_new_hires
 FROM staff
 """
+    + RECOMPILE
 )
 
 _DEPARTMENT_SQL = text(
@@ -189,6 +191,7 @@ FROM staff
 GROUP BY department_id, department, department_group
 ORDER BY headcount DESC, department
 """
+    + RECOMPILE
 )
 
 _HIRES_SQL = text(
@@ -199,6 +202,7 @@ FROM staff
 GROUP BY YEAR(HireDate)
 ORDER BY hire_year
 """
+    + RECOMPILE
 )
 
 _SHIFT_SQL = text(
@@ -209,6 +213,7 @@ FROM staff
 GROUP BY shift
 ORDER BY headcount DESC
 """
+    + RECOMPILE
 )
 
 # Sensitive: executed only for hr:sensitive:read. Latest pay rate per employee.
@@ -226,6 +231,7 @@ JOIN current_pay AS cp ON cp.BusinessEntityID = st.BusinessEntityID AND cp.rn = 
 GROUP BY st.department_id, st.department
 ORDER BY headcount DESC, st.department
 """
+    + RECOMPILE
 )
 
 _GENDER_SQL = text(
@@ -239,6 +245,7 @@ JOIN HumanResources.Employee AS e ON e.BusinessEntityID = st.BusinessEntityID
 GROUP BY e.Gender
 ORDER BY headcount DESC
 """
+    + RECOMPILE
 )
 
 _AS_OF_SQL = text(

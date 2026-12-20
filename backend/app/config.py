@@ -114,6 +114,11 @@ class DatabaseSettings(BaseModel):
     postgres_dsn: SecretStr | None = None
     query_timeout_seconds: int = Field(default=30, gt=0, le=300)
     max_result_rows: int = Field(default=5000, gt=0, le=100_000)
+    # Concurrent SQL statements per API process; keep low for small databases (Azure SQL Basic).
+    max_concurrent_queries: int = Field(default=8, ge=1, le=64)
+    # Seconds to reuse identical query results (same SQL + parameters); 0 disables caching.
+    # Suitable for read-only, slowly changing data such as the AdventureWorks sample.
+    result_cache_seconds: int = Field(default=0, ge=0, le=86_400)
 
 
 class TelemetrySettings(BaseModel):

@@ -15,6 +15,7 @@ import logging
 import re
 import threading
 import time
+from collections import OrderedDict
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, Protocol
@@ -27,6 +28,8 @@ from sqlalchemy.sql.elements import TextClause
 from app.config import DatabaseSettings
 
 logger = logging.getLogger(__name__)
+
+_CACHE_MAX_ENTRIES = 512
 
 _READ_ONLY_START = re.compile(r"^\s*(SELECT|WITH)\b", re.IGNORECASE)
 _FORBIDDEN = re.compile(
@@ -74,6 +77,10 @@ class ReadOnlySqlExecutor:
         self._settings = settings
         self._engine: Engine | None = None
         self._engine_lock = threading.Lock()
+        # Caps concurrent queries so one page cannot saturate a small database (Azure SQL Basic).
+        self._slots = threading.BoundedSemaphore(settings.max_concurrent_queries)
+        self._cache: OrderedDict[tuple[Any, ...], tuple[float, QueryResult]] = OrderedDict()
+        self._cache_lock = threading.Lock()
 
     @property
     def is_configured(self) -> bool:
@@ -123,6 +130,18 @@ class ReadOnlySqlExecutor:
     def _fetch_all_sync(
         self, statement: TextClause, params: dict[str, Any], limit: int
     ) -> QueryResult:
+        # Results depend only on SQL text and parameters, so cached entries are shared across
+        # users. Callers authorize *before* executing; caching never bypasses those checks.
+        cache_key = (statement.text, tuple(sorted(params.items())), limit)
+        cached = self._cache_get(cache_key)
+        if cached is not None:
+            return cached
+        with self._slots:
+            result = self._run(statement, params, limit)
+        self._cache_put(cache_key, result)
+        return result
+
+    def _run(self, statement: TextClause, params: dict[str, Any], limit: int) -> QueryResult:
         engine = self._get_engine()
         started = time.perf_counter()
         try:
@@ -149,7 +168,33 @@ class ReadOnlySqlExecutor:
         )
         return QueryResult(rows=rows[:limit], truncated=truncated)
 
+    def _cache_get(self, key: tuple[Any, ...]) -> QueryResult | None:
+        if self._settings.result_cache_seconds <= 0:
+            return None
+        with self._cache_lock:
+            entry = self._cache.get(key)
+            if entry is None:
+                return None
+            expires_at, result = entry
+            if expires_at < time.monotonic():
+                del self._cache[key]
+                return None
+            self._cache.move_to_end(key)
+            return result
+
+    def _cache_put(self, key: tuple[Any, ...], result: QueryResult) -> None:
+        ttl = self._settings.result_cache_seconds
+        if ttl <= 0:
+            return
+        with self._cache_lock:
+            self._cache[key] = (time.monotonic() + ttl, result)
+            self._cache.move_to_end(key)
+            while len(self._cache) > _CACHE_MAX_ENTRIES:
+                self._cache.popitem(last=False)
+
     def dispose(self) -> None:
+        with self._cache_lock:
+            self._cache.clear()
         with self._engine_lock:
             if self._engine is not None:
                 self._engine.dispose()
