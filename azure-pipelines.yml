@@ -119,6 +119,8 @@ stages:
                     # Secret pipeline variable (Pipelines > Edit > Variables > Keep this value secret).
                     # Secrets are only visible to steps that map them explicitly.
                     SQL_READER_PASSWORD: $(SQL_READER_PASSWORD)
+                    MISTRAL_API_KEY: $(MISTRAL_API_KEY)
+                    TYPESAFE_API_KEY: $(TYPESAFE_API_KEY)
                   inputs:
                     azureSubscription: $(serviceConnection)
                     scriptType: bash
@@ -131,6 +133,16 @@ stages:
                         export TF_VAR_sql_reader_password="$SQL_READER_PASSWORD"
                       else
                         echo "##vso[task.logissue type=warning]SQL_READER_PASSWORD is not set: the backend is deployed without a database connection."
+                      fi
+                      if [[ -n "${MISTRAL_API_KEY:-}" && "$MISTRAL_API_KEY" != '$('* ]]; then
+                        export TF_VAR_mistral_api_key="$MISTRAL_API_KEY"
+                      else
+                        echo "##vso[task.logissue type=warning]MISTRAL_API_KEY is not set: the assistant is deployed without language models."
+                      fi
+                      if [[ -n "${TYPESAFE_API_KEY:-}" && "$TYPESAFE_API_KEY" != '$('* ]]; then
+                        export TF_VAR_typesafe_api_key="$TYPESAFE_API_KEY"
+                      else
+                        echo "##vso[task.logissue type=warning]TYPESAFE_API_KEY is not set: the router fails closed."
                       fi
                       source pipelines/scripts/terraform-init.sh
                       terraform -chdir=infra/terraform apply -input=false -auto-approve \
