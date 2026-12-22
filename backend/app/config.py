@@ -127,6 +127,70 @@ class TelemetrySettings(BaseModel):
     otlp_endpoint: AnyHttpUrl | None = None
 
 
+class SearchSettings(BaseModel):
+    """Azure AI Search. Without ``api_key`` the app authenticates with Entra ID
+    (DefaultAzureCredential, e.g. the Container App's managed identity)."""
+
+    endpoint: AnyHttpUrl | None = None
+    index_name: str = Field(default="edi-knowledge", pattern=r"^[a-z0-9][a-z0-9-]{1,126}$")
+    api_key: SecretStr | None = None
+    top_k: int = Field(default=6, ge=1, le=50)
+    # Candidates fetched per vector query before hybrid fusion.
+    vector_k: int = Field(default=30, ge=1, le=200)
+    # Name of a semantic configuration on the index; None disables the semantic ranker.
+    semantic_configuration: str | None = None
+    timeout_seconds: float = Field(default=15.0, gt=0, le=120)
+
+    @property
+    def is_configured(self) -> bool:
+        return self.endpoint is not None
+
+
+class DocumentIntelligenceSettings(BaseModel):
+    """Azure AI Document Intelligence, used by offline ingestion only."""
+
+    endpoint: AnyHttpUrl | None = None
+    api_key: SecretStr | None = None
+    model_id: str = "prebuilt-layout"
+    timeout_seconds: float = Field(default=600.0, gt=0, le=3600)
+
+    @property
+    def is_configured(self) -> bool:
+        return self.endpoint is not None
+
+
+class IngestionSettings(BaseModel):
+    max_file_bytes: int = Field(default=50 * 1024 * 1024, gt=0)
+    chunk_max_chars: int = Field(default=3500, ge=500, le=20_000)
+    chunk_overlap_chars: int = Field(default=400, ge=0, le=5_000)
+    embedding_batch_size: int = Field(default=32, ge=1, le=256)
+
+    @model_validator(mode="after")
+    def _overlap_smaller_than_chunk(self) -> Self:
+        if self.chunk_overlap_chars >= self.chunk_max_chars:
+            raise ValueError("chunk_overlap_chars must be smaller than chunk_max_chars")
+        return self
+
+
+class CheckpointerKind(StrEnum):
+    MEMORY = "memory"
+    POSTGRES = "postgres"
+
+
+class AssistantSettings(BaseModel):
+    """Agentic RAG assistant (LangGraph orchestrator and department agents)."""
+
+    checkpointer: CheckpointerKind = CheckpointerKind.MEMORY
+    max_question_chars: int = Field(default=2000, ge=10, le=20_000)
+    # Noul probability above which a department is considered relevant to the question.
+    department_threshold: float = Field(default=0.7, ge=0.0, le=1.0)
+    # Retrieval attempts per department agent (first search + query rewrites).
+    max_retrieval_attempts: int = Field(default=2, ge=1, le=5)
+    # Conversation turns kept in the prompt context.
+    history_turns: int = Field(default=6, ge=0, le=50)
+    recursion_limit: int = Field(default=40, ge=10, le=200)
+
+
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(
         env_prefix="EDI_",
@@ -144,6 +208,12 @@ class Settings(BaseSettings):
     auth: AuthSettings = Field(default_factory=AuthSettings)
     database: DatabaseSettings = Field(default_factory=DatabaseSettings)
     telemetry: TelemetrySettings = Field(default_factory=TelemetrySettings)
+    search: SearchSettings = Field(default_factory=SearchSettings)
+    document_intelligence: DocumentIntelligenceSettings = Field(
+        default_factory=DocumentIntelligenceSettings
+    )
+    ingestion: IngestionSettings = Field(default_factory=IngestionSettings)
+    assistant: AssistantSettings = Field(default_factory=AssistantSettings)
 
     router_model: RouterModelSettings = Field(default_factory=RouterModelSettings)
     sql_model: GenerativeModelSettings = Field(default_factory=GenerativeModelSettings)
@@ -153,6 +223,13 @@ class Settings(BaseSettings):
 
     @model_validator(mode="after")
     def _validate_deployed_environments(self) -> Self:
+        if (
+            self.assistant.checkpointer is CheckpointerKind.POSTGRES
+            and self.database.postgres_dsn is None
+        ):
+            raise ValueError(
+                "EDI_ASSISTANT__CHECKPOINTER=postgres requires EDI_DATABASE__POSTGRES_DSN"
+            )
         if self.auth.dev_user_roles:
             if self.environment != "local":
                 raise ValueError(
