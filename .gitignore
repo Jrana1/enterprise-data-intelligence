@@ -24,6 +24,7 @@ test-results/
 # Data
 database/adventureworks/*.bak
 knowledge_base/uploads/
+knowledge_base/public_corpus/downloads/
 
 # Terraform
 .terraform/

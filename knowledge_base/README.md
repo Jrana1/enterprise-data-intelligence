@@ -12,3 +12,36 @@ They are ingested with `synthetic: true` metadata and answers citing them say so
 | `demo_documents/hr/` | Leave policy, onboarding, training guidelines |
 | `demo_documents/purchasing/` | Procurement policy, vendor onboarding, approval process |
 | `metadata/` | Per-document metadata (department, version, access permissions) |
+
+## Public real-world corpus
+
+For realistic, complex, unstructured documents (long PDFs, SEC filings with dense tables,
+regulations, policy handbooks), `scripts/download_public_corpus.py` downloads the sources listed in
+`public_corpus/sources.json` into `public_corpus/downloads/<department>/` (git-ignored). Each
+document gets a metadata file in `public_corpus/downloads/metadata/` with `department`,
+`required_permission`, `source_url`, `licence`, `sha256` and `synthetic: false`.
+
+```powershell
+# from the repository root (standard library only)
+python knowledge_base\scripts\download_public_corpus.py --sec-contact you@example.com
+# add the large sources: full FAR PDF (~13 MB) and CUAD (~105 MB, ~510 contract PDFs)
+python knowledge_base\scripts\download_public_corpus.py --include-large --cuad-limit 100
+```
+
+- SEC EDGAR requires a contact email in the User-Agent (`--sec-contact` or `SEC_CONTACT_EMAIL`);
+  without it SEC sources are skipped.
+- Existing files are skipped; use `--force` to re-download. Limit with `--departments HR SALES`.
+- Sources are US Government works (public domain), SEC public filings, the GitLab handbook (MIT)
+  and CUAD (CC BY 4.0). Downloaded files are not committed; check licences before redistributing.
+- SEC filings and regulation pages are `.htm`/`.html`. Convert them to Markdown (headings and
+  tables preserved; scripts, navigation, hidden elements and the inline-XBRL header removed) with
+  the backend HTML extractor. It writes `<name>.md` next to each file and updates the metadata
+  (`file` → Markdown, `original_file` → HTML, `table_count`). After converting you can delete
+  the HTML files (also remove `original_file` from the metadata); the downloader skips documents
+  that already have a converted Markdown file unless you pass `--force`.
+
+  ```powershell
+  # from backend/
+  .\.venv\Scripts\python.exe -m app.rag.ingestion.convert_html_corpus ..\knowledge_base\public_corpus\downloads
+  ```
+

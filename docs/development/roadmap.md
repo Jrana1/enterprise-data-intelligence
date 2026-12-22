@@ -20,7 +20,8 @@ Each phase: plan → implement → tests → run tests → code review → secur
 - Phase 2: `sqlalchemy`, `pyodbc` (✅ added; driver loaded lazily, so images without ODBC Driver 18 still start), ODBC Driver 18 in the backend image, `alembic`
 - Phase 3: `sqlglot`, `langchain-core`, `langchain-mistralai`, `langgraph`
 - Phase 4: `typesafe-sdk` or direct `httpx` client (already installed)
-- Phase 5: `psycopg[binary]`, `pgvector`, `pypdf`, `python-docx`, `python-magic`/`filetype`
+- Phase 5: `psycopg[binary]`, `pgvector`, `pypdf`, `python-docx`, `python-magic`/`filetype`,
+  `beautifulsoup4` + `lxml` (HTML extraction; added)
 
 ## Quality gates (enforced in CI)
 
