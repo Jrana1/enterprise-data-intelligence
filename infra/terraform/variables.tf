@@ -45,3 +45,67 @@ variable "sql_location" {
   description = "Region of the Azure SQL server; can differ from `location` where a subscription may not provision SQL (e.g. Azure for Students)."
   type        = string
 }
+
+variable "search_location" {
+  description = "Region of Azure AI Search. Null = `location`."
+  type        = string
+  default     = null
+}
+
+variable "search_sku" {
+  description = "Azure AI Search tier: free (one per subscription, 50 MB, no semantic ranker), basic, standard."
+  type        = string
+  default     = "free"
+  validation {
+    condition     = contains(["free", "basic", "standard"], var.search_sku)
+    error_message = "search_sku must be free, basic or standard."
+  }
+}
+
+variable "search_semantic_sku" {
+  description = "Semantic ranker plan on paid tiers: free (limited queries/month) or standard."
+  type        = string
+  default     = "free"
+}
+
+variable "document_intelligence_location" {
+  description = "Region of Azure AI Document Intelligence. Null = `location`."
+  type        = string
+  default     = null
+}
+
+variable "document_intelligence_sku" {
+  description = "F0 (free: 500 pages/month, only the first 2 pages of each document) or S0 (pay per page)."
+  type        = string
+  default     = "S0"
+  validation {
+    condition     = contains(["F0", "S0"], var.document_intelligence_sku)
+    error_message = "document_intelligence_sku must be F0 or S0."
+  }
+}
+
+variable "mistral_api_key" {
+  description = "Mistral API key for the RAG specialists and embeddings. Empty = assistant unavailable."
+  type        = string
+  default     = ""
+  sensitive   = true
+}
+
+variable "typesafe_api_key" {
+  description = "TypeSafe API key for the Jev router. Empty = router fails closed (clarification)."
+  type        = string
+  default     = ""
+  sensitive   = true
+}
+
+variable "mistral_chat_model" {
+  description = "Mistral chat model ID for the department RAG agents and the answer composer."
+  type        = string
+  default     = "mistral-small-latest"
+}
+
+variable "jev_model" {
+  description = "Jev model version; pin the concrete version reported by the API for reproducible routing."
+  type        = string
+  default     = "jev-latest"
+}

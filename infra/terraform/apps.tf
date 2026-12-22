@@ -6,6 +6,23 @@ locals {
   # as the environment exists. This lets CI build the frontend image before the apps are deployed.
   backend_url  = "https://${local.backend_app_name}.${azurerm_container_app_environment.main.default_domain}"
   frontend_url = "https://${local.frontend_app_name}.${azurerm_container_app_environment.main.default_domain}"
+
+  has_mistral  = nonsensitive(var.mistral_api_key != "")
+  has_typesafe = nonsensitive(var.typesafe_api_key != "")
+  mistral_env = {
+    EDI_RAG_MODEL__PROVIDER         = "mistral"
+    EDI_RAG_MODEL__MODEL            = var.mistral_chat_model
+    EDI_ANSWER_MODEL__PROVIDER      = "mistral"
+    EDI_ANSWER_MODEL__MODEL         = var.mistral_chat_model
+    EDI_EMBEDDING_MODEL__PROVIDER   = "mistral"
+    EDI_EMBEDDING_MODEL__MODEL      = "mistral-embed"
+    EDI_EMBEDDING_MODEL__DIMENSIONS = "1024"
+  }
+  mistral_key_envs = [
+    "EDI_RAG_MODEL__API_KEY",
+    "EDI_ANSWER_MODEL__API_KEY",
+    "EDI_EMBEDDING_MODEL__API_KEY",
+  ]
 }
 
 resource "azurerm_container_app_environment" "main" {
@@ -38,6 +55,22 @@ resource "azurerm_container_app" "backend" {
     content {
       name  = "mssql-dsn"
       value = local.mssql_dsn
+    }
+  }
+
+  dynamic "secret" {
+    for_each = local.has_mistral ? [1] : []
+    content {
+      name  = "mistral-api-key"
+      value = var.mistral_api_key
+    }
+  }
+
+  dynamic "secret" {
+    for_each = local.has_typesafe ? [1] : []
+    content {
+      name  = "typesafe-api-key"
+      value = var.typesafe_api_key
     }
   }
 
@@ -114,6 +147,47 @@ resource "azurerm_container_app" "backend" {
       env {
         name  = "EDI_DATABASE__RESULT_CACHE_SECONDS"
         value = "900"
+      }
+
+      # --- Agentic RAG -------------------------------------------------------------------------
+      # Managed identity (read-only index access) for Azure AI Search; no key in the app.
+      env {
+        name  = "AZURE_CLIENT_ID"
+        value = azurerm_user_assigned_identity.apps.client_id
+      }
+      env {
+        name  = "EDI_SEARCH__ENDPOINT"
+        value = "https://${azurerm_search_service.main.name}.search.windows.net"
+      }
+      # No PostgreSQL in Azure yet: conversation state lives in memory per replica.
+      env {
+        name  = "EDI_ASSISTANT__CHECKPOINTER"
+        value = "memory"
+      }
+      env {
+        name  = "EDI_ROUTER_MODEL__MODEL"
+        value = var.jev_model
+      }
+      dynamic "env" {
+        for_each = local.has_typesafe ? [1] : []
+        content {
+          name        = "EDI_ROUTER_MODEL__API_KEY"
+          secret_name = "typesafe-api-key"
+        }
+      }
+      dynamic "env" {
+        for_each = local.mistral_env
+        content {
+          name  = env.key
+          value = env.value
+        }
+      }
+      dynamic "env" {
+        for_each = local.has_mistral ? local.mistral_key_envs : []
+        content {
+          name        = env.value
+          secret_name = "mistral-api-key"
+        }
       }
 
       liveness_probe {

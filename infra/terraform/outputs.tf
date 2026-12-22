@@ -34,3 +34,22 @@ output "sql_admin_password" {
   value     = random_password.sql_admin.result
   sensitive = true
 }
+
+output "search_endpoint" {
+  value = "https://${azurerm_search_service.main.name}.search.windows.net"
+}
+
+# For the ingestion operator only (the app uses its managed identity with read-only access).
+output "search_admin_key" {
+  value     = azurerm_search_service.main.primary_key
+  sensitive = true
+}
+
+output "document_intelligence_endpoint" {
+  value = azurerm_cognitive_account.document_intelligence.endpoint
+}
+
+output "document_intelligence_key" {
+  value     = azurerm_cognitive_account.document_intelligence.primary_access_key
+  sensitive = true
+}
