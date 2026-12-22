@@ -51,7 +51,7 @@ _SELECT = [
     "source_url",
     "synthetic",
 ]
-_DOCUMENT_PERMISSIONS = frozenset(
+DOCUMENT_PERMISSIONS = frozenset(
     {
         Permission.SALES_READ,
         Permission.HR_READ,
@@ -78,7 +78,7 @@ def build_access_filter(
     an unrestricted query (deny by default).
     """
     dept_values = sorted({Department(d).value for d in departments})
-    perm_values = sorted({Permission(p).value for p in permissions} & _DOCUMENT_PERMISSIONS)
+    perm_values = sorted({Permission(p).value for p in permissions} & DOCUMENT_PERMISSIONS)
     if not dept_values or not perm_values:
         raise AccessFilterError("no readable departments or document permissions")
     return (
