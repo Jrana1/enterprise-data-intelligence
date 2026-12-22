@@ -210,7 +210,9 @@ def build_department_agent(profile: DepartmentProfile) -> DepartmentAgentGraph:
     builder.add_conditional_edges("grade", after_grade, ["generate", "rewrite"])
     builder.add_edge("rewrite", "retrieve")
     builder.add_edge("generate", END)
-    return builder.compile(name=f"{department.value.lower()}_agent")
+    # The subgraph's private state (retrieved chunks, grades) is not checkpointed: it is only
+    # needed within one run, and persisting document text per conversation costs memory/storage.
+    return builder.compile(checkpointer=False, name=f"{department.value.lower()}_agent")
 
 
 def build_result(

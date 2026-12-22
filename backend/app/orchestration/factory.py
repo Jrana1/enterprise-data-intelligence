@@ -4,19 +4,23 @@ import logging
 from collections.abc import AsyncIterator
 from contextlib import AsyncExitStack, asynccontextmanager
 
-from langgraph.cache.memory import InMemoryCache
-from langgraph.checkpoint.memory import InMemorySaver
-from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
+from langchain_core.language_models.chat_models import BaseChatModel
 from langgraph.store.base import BaseStore
 from langgraph.store.memory import InMemoryStore
-from langgraph.store.postgres.aio import AsyncPostgresStore
 from langgraph.types import Checkpointer
 
 from app.agents.routing.contracts import Router
-from app.agents.routing.jev import FallbackRouter, JevRouter, LlmRouter, RouterUnavailableError
+from app.agents.routing.jev import (
+    CachingRouter,
+    FallbackRouter,
+    JevRouter,
+    LlmRouter,
+    RouterUnavailableError,
+)
 from app.agents.shared.context import AgentServices
 from app.agents.shared.llm import ModelNotConfiguredError, build_chat_model, model_label
 from app.config import CheckpointerKind, RouterFallback, Settings
+from app.orchestration.checkpointing import BoundedInMemorySaver, postgres_persistence
 from app.orchestration.graph import build_graph
 from app.orchestration.service import AssistantService
 from app.rag.embeddings.factory import EmbeddingConfigurationError, build_embeddings
@@ -60,15 +64,7 @@ async def assistant_lifespan(settings: Settings) -> AsyncIterator[AssistantServi
             stack.push_async_callback(primary.aclose)
         except RouterUnavailableError:
             logger.warning("Jev router not configured; routing falls back per policy")
-        fallback: Router | None = None
-        if settings.router_model.fallback is RouterFallback.SPECIALIST_LLM:
-            fallback = LlmRouter(
-                answer_model,
-                model_label(settings.answer_model),
-                threshold=settings.assistant.department_threshold,
-                min_confidence=settings.router_model.min_confidence,
-            )
-        router = FallbackRouter(primary, settings.router_model.fallback, fallback)
+        router = build_router(settings, primary, answer_model)
 
         checkpointer: Checkpointer
         store: BaseStore
@@ -76,16 +72,14 @@ async def assistant_lifespan(settings: Settings) -> AsyncIterator[AssistantServi
             dsn = settings.database.postgres_dsn
             if dsn is None:  # also rejected by Settings validation
                 raise AssistantNotConfiguredError("PostgreSQL checkpointer needs a DSN")
-            conninfo = postgres_conninfo(dsn.get_secret_value())
-            saver = await stack.enter_async_context(AsyncPostgresSaver.from_conn_string(conninfo))
-            await saver.setup()
-            pg_store = await stack.enter_async_context(
-                AsyncPostgresStore.from_conn_string(conninfo)
+            checkpointer, store = await stack.enter_async_context(
+                postgres_persistence(postgres_conninfo(dsn.get_secret_value()))
             )
-            await pg_store.setup()
-            checkpointer, store = saver, pg_store
         else:
-            checkpointer, store = InMemorySaver(), InMemoryStore()
+            checkpointer = BoundedInMemorySaver(
+                max_threads=settings.assistant.memory_max_conversations
+            )
+            store = InMemoryStore()
 
         services = AgentServices(
             router=router,
@@ -94,7 +88,7 @@ async def assistant_lifespan(settings: Settings) -> AsyncIterator[AssistantServi
             answer_model=answer_model,
             settings=settings.assistant,
         )
-        graph = build_graph(checkpointer=checkpointer, store=store, cache=InMemoryCache())
+        graph = build_graph(checkpointer=checkpointer, store=store)
         logger.info(
             "Assistant ready",
             extra={
@@ -104,3 +98,33 @@ async def assistant_lifespan(settings: Settings) -> AsyncIterator[AssistantServi
             },
         )
         yield AssistantService(graph, services)
+
+
+def build_router(settings: Settings, primary: Router | None, answer_model: BaseChatModel) -> Router:
+    """Jev behind the explicit fallback policy with time budgets; Jev answers are cached."""
+    router_settings = settings.router_model
+    assistant = settings.assistant
+    fallback: Router | None = None
+    if router_settings.fallback is RouterFallback.SPECIALIST_LLM:
+        fallback = LlmRouter(
+            answer_model,
+            model_label(settings.answer_model),
+            threshold=assistant.department_threshold,
+            min_confidence=router_settings.min_confidence,
+        )
+    # Budget for the whole Jev call including retries and back-off.
+    primary_budget = router_settings.timeout_seconds * (router_settings.max_retries + 1) + 5
+    router: Router = FallbackRouter(
+        primary,
+        router_settings.fallback,
+        fallback,
+        primary_timeout=primary_budget,
+        fallback_timeout=settings.answer_model.timeout_seconds + 5,
+    )
+    if assistant.routing_cache_seconds > 0:
+        router = CachingRouter(
+            router,
+            ttl_seconds=assistant.routing_cache_seconds,
+            max_entries=assistant.routing_cache_size,
+        )
+    return router

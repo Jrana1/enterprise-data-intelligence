@@ -16,6 +16,7 @@ from fastapi import APIRouter, Depends, HTTPException, Path, Query, Request, sta
 from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel, Field
 
+from app.api.rate_limit import Lease, RateLimitExceededError, UserRateLimiter
 from app.config import Settings
 from app.observability.logging import request_id_var
 from app.orchestration.graph import ClarificationResponse
@@ -56,6 +57,19 @@ def get_assistant(request: Request) -> AssistantService:
 Assistant = Annotated[AssistantService, Depends(get_assistant)]
 
 
+def _acquire(request: Request, principal: Principal) -> Lease:
+    limiter: UserRateLimiter = request.app.state.assistant_limiter
+    try:
+        return limiter.acquire(principal.subject)
+    except RateLimitExceededError as exc:
+        logger.info("Assistant rate limit exceeded", extra={"subject": principal.subject})
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail="Too many assistant requests; try again shortly",
+            headers={"Retry-After": str(exc.retry_after_seconds)},
+        ) from exc
+
+
 @router.post("/conversations/{conversation_id}/messages", response_model=None)
 async def ask(
     request: Request,
@@ -72,6 +86,7 @@ async def ask(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail=f"Question must be 1-{settings.assistant.max_question_chars} characters",
         )
+    lease = _acquire(request, principal)
     events = assistant.ask(
         principal,
         conversation_id,
@@ -79,29 +94,35 @@ async def ask(
         dashboard_department=body.dashboard_department,
         request_id=request_id_var.get(),
     )
-    return await _respond(events, stream)
+    return await _respond(_holding(lease, events), stream)
 
 
 @router.post("/conversations/{conversation_id}/clarification", response_model=None)
 async def clarify(
+    request: Request,
     conversation_id: ConversationId,
     body: ClarificationResponse,
     principal: AssistantUser,
     assistant: Assistant,
     stream: Stream = True,
 ) -> StreamingResponse | JSONResponse:
+    lease = _acquire(request, principal)
     events = assistant.resume(principal, conversation_id, body, request_id=request_id_var.get())
     # Pull the first event now so "nothing to resume" is a clean 409 instead of a broken stream.
     try:
         first = await anext(events)
     except NoPendingClarificationError as exc:
+        lease.release()
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail="This conversation is not waiting for a clarification",
         ) from exc
     except StopAsyncIteration:
         first = None
-    return await _respond(_prepend(first, events), stream)
+    except BaseException:
+        lease.release()
+        raise
+    return await _respond(_holding(lease, _prepend(first, events)), stream)
 
 
 @router.get("/conversations/{conversation_id}")
@@ -109,6 +130,17 @@ async def conversation(
     conversation_id: ConversationId, principal: AssistantUser, assistant: Assistant
 ) -> dict[str, Any]:
     return await assistant.conversation(principal, conversation_id)
+
+
+async def _holding(
+    lease: Lease, events: AsyncIterator[AssistantEvent]
+) -> AsyncIterator[AssistantEvent]:
+    """Keeps the concurrency slot until the run ends or the client disconnects."""
+    try:
+        async for event in events:
+            yield event
+    finally:
+        lease.release()
 
 
 async def _prepend(

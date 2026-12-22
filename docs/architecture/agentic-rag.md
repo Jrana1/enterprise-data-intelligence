@@ -52,7 +52,7 @@ flowchart LR
 |---|---|---|
 | `intake` | Append the question to the conversation, reset per-turn state | — |
 | `contextualize` | Rewrite follow-ups into a standalone question (only when there is history) | answer model, structured |
-| `route` | Department relevance (Noul per department) + capability (Choice); cached 5 min per question | Jev (fallback per policy) |
+| `route` | Department relevance (Noul per department) + capability (Choice); Jev answers cached per question | Jev (fallback per policy) |
 | `authorize` | Intersect routed departments with the principal's; >1 department needs `analytics:cross_department`; dispatch with `Send` | — |
 | `clarify` | `interrupt()` with the departments the user can read; resume with a choice or a rephrased question | — |
 | `refuse` | Fixed refusal / clarification texts | — |
@@ -71,21 +71,27 @@ flowchart LR
 | Conditional edges and `Command(goto=..., update=...)` routing | `intake`, `authorize`, `clarify` |
 | `Send` fan-out to parallel subgraphs | `authorize` → `*_agent` |
 | Subgraphs as nodes | `app/agents/shared/rag_agent.py` |
-| Node `error_handler` | department agents → `failed` result, answer becomes `partial` |
-| `RetryPolicy` (transient errors only) and node `timeout` | retrieval and model nodes |
-| `CachePolicy` + `InMemoryCache` | `route` (key: standalone question + dashboard) |
+| Node `error_handler` returning `Command(goto="synthesize")` | department agents → `failed` result; answer becomes `partial`, or `error` if all fail |
+| `RetryPolicy` (transient errors only) and node `timeout` | retrieval and model nodes; the router enforces its own time budgets so the fallback policy still applies |
+| Subgraph `checkpointer=False` | department agents' private state (retrieved text) is not persisted |
 | `defer=True` | `synthesize` waits for all branches |
 | `interrupt()` / `Command(resume=...)` | `clarify` |
-| Checkpointer (`InMemorySaver` / `AsyncPostgresSaver`) | multi-turn memory, interrupts |
+| Checkpointer (bounded `InMemorySaver` / pooled `AsyncPostgresSaver`) with a serializer allowlist of app types | multi-turn memory, interrupts |
 | Store (`InMemoryStore` / `AsyncPostgresStore`) | remembered department choice, suggested in clarifications |
 | `RemainingSteps` managed value | step-limit guard in `authorize` |
 | Streaming: `custom` (progress), `messages` (answer tokens), `updates`; `subgraphs=True`, `version="v2"` | `orchestration/service.py` |
 
+Routing decisions are cached by `CachingRouter` (TTL + LRU, `EDI_ASSISTANT__ROUTING_CACHE_*`)
+only when Jev actually answered, so fail-closed or fallback decisions during an outage are never
+reused. LangGraph's node cache was not used for this because it would also cache degraded
+decisions and skip the routing progress event.
+
 ## Security controls
 
 - Routing is advisory. Access is enforced by the `authorize` node, again by `DepartmentRetriever`
-  (department + document permissions, before embedding), and again by the Azure AI Search OData
-  pre-filter; out-of-filter results are dropped and logged.
+  (department + document permissions, before embedding; each chunk's permission must also belong
+  to its department), and again by the Azure AI Search OData pre-filter; out-of-filter results
+  are dropped and logged.
 - HR documents marked `hr:sensitive:read` are only searchable by holders of that permission.
 - Denied requests never reach retrieval or a model (tested).
 - Retrieved text is wrapped in `<document>` tags with closing tags neutralised; prompts state that
@@ -93,9 +99,20 @@ flowchart LR
   that were provided, unknown markers are removed, and answers without valid citations are
   reported as `insufficient_evidence`.
 - Conversation threads are `sha256(subject)[:32]:<conversation_id>`, so a user can never read or
-  resume another user's conversation.
+  resume another user's conversation. Assistant turns are tagged with their departments; when a
+  user loses access to a department, those answers are hidden from the conversation history and
+  excluded from follow-up rewriting.
+- Abuse and cost limits: per user and replica, `EDI_ASSISTANT__REQUESTS_PER_MINUTE` and
+  `__MAX_CONCURRENT_REQUESTS` (429 with `Retry-After`); the in-memory checkpointer keeps at most
+  `__MEMORY_MAX_CONVERSATIONS` conversations (least recently used are dropped). Limits are not
+  shared across replicas yet.
 - SSE errors are generic (`assistant_error` + request ID). Node spans record node and department
-  only — no prompts, documents or reasoning.
+  only — no prompts, documents or reasoning; interrupts are not recorded as errors.
+- `token` events stream the model's synthesis before citation cleanup; the `answer` event is
+  authoritative (unknown markers removed).
+- Hardening backlog: disable Azure AI Search key authentication and use *Search Index Data
+  Contributor* for ingestion, private networking, a shared rate limiter, and checkpoint retention
+  for PostgreSQL.
 
 ## API
 
@@ -149,3 +166,6 @@ the department is rejected.
 | `EDI_DOCUMENT_INTELLIGENCE__ENDPOINT`, `__API_KEY`, `__MODEL_ID` | Ingestion only |
 | `EDI_INGESTION__CHUNK_MAX_CHARS`, `__CHUNK_OVERLAP_CHARS`, `__MAX_FILE_BYTES`, `__EMBEDDING_BATCH_SIZE` | Chunking and batching |
 | `EDI_ASSISTANT__CHECKPOINTER` (`memory` / `postgres`), `__DEPARTMENT_THRESHOLD`, `__MAX_RETRIEVAL_ATTEMPTS`, `__HISTORY_TURNS`, `__MAX_QUESTION_CHARS`, `__RECURSION_LIMIT` | Orchestrator behaviour; `postgres` requires `EDI_DATABASE__POSTGRES_DSN` |
+| `EDI_ASSISTANT__ROUTING_CACHE_SECONDS`, `__ROUTING_CACHE_SIZE` | Cache of successful Jev decisions (0 = off) |
+| `EDI_ASSISTANT__REQUESTS_PER_MINUTE`, `__MAX_CONCURRENT_REQUESTS`, `__MEMORY_MAX_CONVERSATIONS` | Per-user limits (429) and the in-memory conversation bound |
+| `EDI_SEARCH__TIMEOUT_SECONDS`, `EDI_DOCUMENT_INTELLIGENCE__TIMEOUT_SECONDS` | Upper bound per search / per document analysis |

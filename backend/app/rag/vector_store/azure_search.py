@@ -5,6 +5,7 @@ from the caller's permissions, and vector search uses pre-filtering, so document
 not read are never scored or returned. There is no post-filtering.
 """
 
+import asyncio
 import contextlib
 from collections.abc import Iterable, Sequence
 from typing import Any
@@ -205,10 +206,11 @@ class AzureSearchStore:
 
     async def _chunk_ids(self, document_id: str) -> list[str]:
         escaped = document_id.replace("'", "''")
-        results = await self._client.search(
-            search_text="*", filter=f"document_id eq '{escaped}'", select=["id"], top=1000
-        )
-        return [str(r["id"]) async for r in results]
+        async with asyncio.timeout(self._settings.timeout_seconds):
+            results = await self._client.search(
+                search_text="*", filter=f"document_id eq '{escaped}'", select=["id"], top=1000
+            )
+            return [str(r["id"]) async for r in results]
 
     async def search(
         self,
@@ -223,23 +225,24 @@ class AzureSearchStore:
         access_filter = build_access_filter(departments, permissions)
         top = top_k or self._settings.top_k
         semantic = self._settings.semantic_configuration
-        results = await self._client.search(
-            search_text=query,
-            vector_queries=[
-                VectorizedQuery(
-                    vector=list(vector),
-                    k_nearest_neighbors=self._settings.vector_k,
-                    fields=VECTOR_FIELD,
-                )
-            ],
-            vector_filter_mode=VectorFilterMode.PRE_FILTER,
-            filter=access_filter,
-            select=_SELECT,
-            top=top,
-            query_type=QueryType.SEMANTIC if semantic else None,
-            semantic_configuration_name=semantic,
-        )
-        return [_to_retrieved(r) async for r in results]
+        async with asyncio.timeout(self._settings.timeout_seconds):
+            results = await self._client.search(
+                search_text=query,
+                vector_queries=[
+                    VectorizedQuery(
+                        vector=list(vector),
+                        k_nearest_neighbors=self._settings.vector_k,
+                        fields=VECTOR_FIELD,
+                    )
+                ],
+                vector_filter_mode=VectorFilterMode.PRE_FILTER,
+                filter=access_filter,
+                select=_SELECT,
+                top=top,
+                query_type=QueryType.SEMANTIC if semantic else None,
+                semantic_configuration_name=semantic,
+            )
+            return [_to_retrieved(r) async for r in results]
 
 
 def _to_retrieved(result: dict[str, Any]) -> RetrievedChunk:

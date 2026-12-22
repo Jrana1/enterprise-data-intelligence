@@ -8,6 +8,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.api.middleware import install_exception_handlers, install_middleware
+from app.api.rate_limit import UserRateLimiter
 from app.api.routes import assistant, dashboards, health, identity
 from app.config import Settings, get_settings
 from app.database.executor import ReadOnlySqlExecutor, SqlExecutor
@@ -61,6 +62,10 @@ def create_app(
     app.state.sql_executor = sql_executor or ReadOnlySqlExecutor(settings.database)
     # Injected in tests; otherwise built from settings in the lifespan (None if not configured).
     app.state.assistant = assistant_service
+    app.state.assistant_limiter = UserRateLimiter(
+        requests_per_minute=settings.assistant.requests_per_minute,
+        max_concurrent=settings.assistant.max_concurrent_requests,
+    )
     app.dependency_overrides[get_settings] = lambda: settings
 
     install_middleware(app)

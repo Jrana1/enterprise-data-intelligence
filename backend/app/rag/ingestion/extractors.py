@@ -5,6 +5,7 @@ Markdown output). Markdown and plain text are read locally; Document Intelligenc
 them. Every file is checked by extension AND content before anything is sent anywhere.
 """
 
+import asyncio
 import io
 import re
 import unicodedata
@@ -161,7 +162,9 @@ class DocumentIntelligenceExtractor:
             AnalyzeDocumentRequest(bytes_source=data),
             output_content_format=DocumentContentFormat.MARKDOWN,
         )
-        result = await poller.result()
+        # Long documents can take minutes; never wait forever on the service.
+        async with asyncio.timeout(self._settings.timeout_seconds):
+            result = await poller.result()
         return str(result.content or "")
 
 
