@@ -2,17 +2,19 @@
 
 import logging
 from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager
+from contextlib import AsyncExitStack, asynccontextmanager
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.api.middleware import install_exception_handlers, install_middleware
-from app.api.routes import dashboards, health, identity
+from app.api.routes import assistant, dashboards, health, identity
 from app.config import Settings, get_settings
 from app.database.executor import ReadOnlySqlExecutor, SqlExecutor
 from app.observability.logging import configure_logging
 from app.observability.telemetry import configure_telemetry
+from app.orchestration.factory import assistant_lifespan
+from app.orchestration.service import AssistantService
 from app.security.auth import TokenVerifier
 
 logger = logging.getLogger(__name__)
@@ -20,7 +22,12 @@ logger = logging.getLogger(__name__)
 
 @asynccontextmanager
 async def _lifespan(app: FastAPI) -> AsyncIterator[None]:
-    yield
+    async with AsyncExitStack() as stack:
+        if app.state.assistant is None:
+            app.state.assistant = await stack.enter_async_context(
+                assistant_lifespan(app.state.settings)
+            )
+        yield
     executor = app.state.sql_executor
     if isinstance(executor, ReadOnlySqlExecutor):
         executor.dispose()
@@ -30,6 +37,7 @@ def create_app(
     settings: Settings | None = None,
     verifier: TokenVerifier | None = None,
     sql_executor: SqlExecutor | None = None,
+    assistant_service: AssistantService | None = None,
 ) -> FastAPI:
     settings = settings or get_settings()
     configure_logging(settings.log_level)
@@ -51,6 +59,8 @@ def create_app(
     app.state.settings = settings
     app.state.token_verifier = verifier or TokenVerifier(settings.auth)
     app.state.sql_executor = sql_executor or ReadOnlySqlExecutor(settings.database)
+    # Injected in tests; otherwise built from settings in the lifespan (None if not configured).
+    app.state.assistant = assistant_service
     app.dependency_overrides[get_settings] = lambda: settings
 
     install_middleware(app)
@@ -69,6 +79,7 @@ def create_app(
     app.include_router(health.router)
     app.include_router(identity.router)
     app.include_router(dashboards.router)
+    app.include_router(assistant.router)
 
     configure_telemetry(app, settings.telemetry)
     return app
