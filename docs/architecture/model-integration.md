@@ -14,7 +14,7 @@ Verified on 2026-12-09 against the TypeSafe documentation and announcement.
 | API compatibility | **Not** an OpenAI/LangChain chat model. No text generation. Not usable via `ChatModel` |
 | Structured output | Native and type-safe: `choice` (≤255 options, `probabilities`, `confidence`), `score`, `noul` (0–1 truth), `box`. Questions evaluated in parallel in one call |
 
-### How the router uses Jev (Phase 4)
+### How the router uses Jev (implemented: `app/agents/routing/jev.py`)
 
 One request per user question; `state` = question + (optional) dashboard context.
 
@@ -24,7 +24,7 @@ One request per user question; `state` = question + (optional) dashboard context
 | `capability` | Choice: SQL, RAG, ANALYTICS, HYBRID, CLARIFICATION | Capability routing |
 | `is_in_scope` | Noul | Detect unsupported questions |
 
-Mapping is done in code with thresholds and `min_confidence`; the result is a validated `RoutingDecision` (`app/agents/routing/contracts.py`). The adapter will call the HTTP API via `httpx` (or the official SDK) behind the `Router` protocol, so it does not depend on LangChain.
+Mapping is done in code with thresholds (`EDI_ASSISTANT__DEPARTMENT_THRESHOLD`, default 0.7; `is_in_scope` < 0.3 → clarification) and `min_confidence`; the result is a validated `RoutingDecision` (`app/agents/routing/contracts.py`). The adapter calls the HTTP API directly with `httpx` behind the `Router` protocol (no LangChain dependency), retries only 5xx/429/transport errors, and treats malformed answers as unavailable instead of guessing. `router_source` is `jev:<version reported by the API>`.
 
 ### Fallback (no silent substitution)
 
@@ -41,8 +41,12 @@ Mapping is done in code with thresholds and `min_confidence`; the result is a va
 ## Embeddings
 
 - Configured independently (`EDI_EMBEDDING_MODEL__*`); the generative model is not assumed to embed.
-- `EDI_EMBEDDING_MODEL__DIMENSIONS` must equal the pgvector column dimension; the ingestion service checks the actual returned length and fails fast on mismatch.
-- pgvector HNSW/IVFFlat indexes on `vector` support up to 2,000 dimensions; larger models need `halfvec` or dimension reduction. Verified in Phase 5 with the chosen model.
+- Implemented with `mistral-embed` (1024 dimensions) via `MistralAIEmbeddings` (`app/rag/embeddings/factory.py`). The default Hugging Face tokenizer download is disabled; batches are sized by characters, which is conservative.
+- `EDI_EMBEDDING_MODEL__DIMENSIONS` must equal the Azure AI Search vector field; every returned vector is checked and a mismatch fails fast. Changing the model requires `--recreate-index` and re-ingestion ([ADR 0005](adr/0005-azure-ai-search-and-document-intelligence.md)).
+
+## Specialist model usage (implemented)
+
+`EDI_RAG_MODEL__*` serves the department agents (relevance grading, query rewriting, grounded answers — all via `with_structured_output`); `EDI_ANSWER_MODEL__*` rewrites follow-up questions and combines multi-department answers. `.env.example` defaults both to `mistral-small-latest`; any Mistral model with function calling works.
 
 ## Cross-cutting controls
 

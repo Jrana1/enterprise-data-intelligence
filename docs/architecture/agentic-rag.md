@@ -1,0 +1,151 @@
+# Agentic RAG assistant
+
+Status: implemented (backend + API). Text-to-SQL agents and the frontend Assistant page are
+not part of this step. Decisions: [ADR 0005](adr/0005-azure-ai-search-and-document-intelligence.md),
+[ADR 0006](adr/0006-langgraph-agentic-rag-orchestration.md).
+
+## Components
+
+```mermaid
+flowchart LR
+  api[FastAPI /api/v1/assistant] --> svc[AssistantService]
+  svc --> graph[LangGraph orchestrator]
+  graph -->|Noul/Choice| jev[[Jev - TypeSafe System One]]
+  graph --> agents[Sales / HR / Purchasing RAG subgraphs]
+  agents --> retr[DepartmentRetriever]
+  retr -->|mistral-embed| emb[[Mistral embeddings]]
+  retr -->|hybrid + ACL pre-filter| search[(Azure AI Search)]
+  agents -->|grade / rewrite / answer| mistral[[Mistral chat]]
+  graph --> ckpt[(Checkpointer + store: memory or PostgreSQL)]
+  ingest[ingest_corpus CLI] -->|PDF/Office/HTML/images| di[[Azure Document Intelligence]]
+  ingest --> emb
+  ingest -->|admin credentials| search
+```
+
+## Orchestrator graph
+
+```mermaid
+flowchart TD
+  START --> intake
+  intake -->|first turn| route
+  intake -->|follow-up| contextualize --> route
+  route --> authorize{authorize - code}
+  authorize -->|unclear| clarify[clarify - interrupt]
+  authorize -->|no access / cross-department not allowed| refuse --> END
+  authorize -->|Send per authorized department| sales_agent & hr_agent & purchasing_agent
+  clarify -->|departments chosen| authorize
+  clarify -->|rephrased| route
+  clarify -->|cancelled| refuse
+  sales_agent & hr_agent & purchasing_agent --> synthesize[synthesize - deferred] --> END
+```
+
+Each department agent is a compiled subgraph:
+
+```mermaid
+flowchart LR
+  prepare --> retrieve --> grade
+  grade -->|sufficient or out of attempts| generate --> END
+  grade -->|insufficient| rewrite --> retrieve
+```
+
+| Node | Responsibility | Model |
+|---|---|---|
+| `intake` | Append the question to the conversation, reset per-turn state | — |
+| `contextualize` | Rewrite follow-ups into a standalone question (only when there is history) | answer model, structured |
+| `route` | Department relevance (Noul per department) + capability (Choice); cached 5 min per question | Jev (fallback per policy) |
+| `authorize` | Intersect routed departments with the principal's; >1 department needs `analytics:cross_department`; dispatch with `Send` | — |
+| `clarify` | `interrupt()` with the departments the user can read; resume with a choice or a rephrased question | — |
+| `refuse` | Fixed refusal / clarification texts | — |
+| `<dept>.retrieve` | Department-scoped hybrid search; retries transient errors | embeddings |
+| `<dept>.grade` | Which retrieved documents are relevant, and are they sufficient | RAG model, structured |
+| `<dept>.rewrite` | New search query when evidence is insufficient | RAG model, structured |
+| `<dept>.generate` | Answer only from documents, `[n]` citations, `insufficient_evidence` flag | RAG model, structured |
+| `synthesize` | One department: its answer as-is. Several: combine (streamed), then drop unknown citation markers | answer model |
+
+### LangGraph features in use
+
+| Feature | Where |
+|---|---|
+| Typed state, reducers (`add_messages`, resettable list for parallel results), input/output schemas | `orchestration/state.py`, department agent schemas |
+| Runtime context (`Runtime[AgentContext]`: principal + services, not checkpointed) | all nodes |
+| Conditional edges and `Command(goto=..., update=...)` routing | `intake`, `authorize`, `clarify` |
+| `Send` fan-out to parallel subgraphs | `authorize` → `*_agent` |
+| Subgraphs as nodes | `app/agents/shared/rag_agent.py` |
+| Node `error_handler` | department agents → `failed` result, answer becomes `partial` |
+| `RetryPolicy` (transient errors only) and node `timeout` | retrieval and model nodes |
+| `CachePolicy` + `InMemoryCache` | `route` (key: standalone question + dashboard) |
+| `defer=True` | `synthesize` waits for all branches |
+| `interrupt()` / `Command(resume=...)` | `clarify` |
+| Checkpointer (`InMemorySaver` / `AsyncPostgresSaver`) | multi-turn memory, interrupts |
+| Store (`InMemoryStore` / `AsyncPostgresStore`) | remembered department choice, suggested in clarifications |
+| `RemainingSteps` managed value | step-limit guard in `authorize` |
+| Streaming: `custom` (progress), `messages` (answer tokens), `updates`; `subgraphs=True`, `version="v2"` | `orchestration/service.py` |
+
+## Security controls
+
+- Routing is advisory. Access is enforced by the `authorize` node, again by `DepartmentRetriever`
+  (department + document permissions, before embedding), and again by the Azure AI Search OData
+  pre-filter; out-of-filter results are dropped and logged.
+- HR documents marked `hr:sensitive:read` are only searchable by holders of that permission.
+- Denied requests never reach retrieval or a model (tested).
+- Retrieved text is wrapped in `<document>` tags with closing tags neutralised; prompts state that
+  documents are untrusted. Outputs are structured (Pydantic); citations must reference documents
+  that were provided, unknown markers are removed, and answers without valid citations are
+  reported as `insufficient_evidence`.
+- Conversation threads are `sha256(subject)[:32]:<conversation_id>`, so a user can never read or
+  resume another user's conversation.
+- SSE errors are generic (`assistant_error` + request ID). Node spans record node and department
+  only — no prompts, documents or reasoning.
+
+## API
+
+All endpoints require one of `sales:read`, `hr:read`, `purchasing:read`; 503 when the assistant
+is not configured. `conversation_id`: 8–64 characters `[A-Za-z0-9_-]`.
+
+| Method | Path | Body |
+|---|---|---|
+| POST | `/api/v1/assistant/conversations/{id}/messages` | `{"question": "...", "dashboard_department": "HR"?}` |
+| POST | `/api/v1/assistant/conversations/{id}/clarification` | `{"departments": ["HR"]}` or `{"question": "..."}`; 409 if nothing is pending |
+| GET | `/api/v1/assistant/conversations/{id}` | — (messages, last answer, pending clarification) |
+
+Responses are Server-Sent Events by default (`?stream=false` returns the final event as JSON):
+
+| Event | Data |
+|---|---|
+| `progress` | `{"type": "routing" \| "authorized" \| "department_started" \| "retrieval" \| "query_rewritten" \| "department_finished", ...}` |
+| `token` | `{"text": "..."}` — synthesised multi-department answer |
+| `clarification` | `{"message", "options": [{"value", "label"}], "suggested": [...]}` |
+| `answer` | `{"status", "answer", "citations": [{"ref", "chunk_id", "document_id", "title", "section", "department", "source_url", "synthetic", "snippet"}], "departments", "notes", "router_source"}` |
+| `error` | `{"code": "assistant_error", "message", "request_id"}` |
+
+`status`: `answered`, `partial`, `insufficient_evidence`, `clarification`, `refused`, `error`.
+
+```powershell
+curl.exe -N -X POST http://localhost:8000/api/v1/assistant/conversations/demo-0001/messages `
+  -H "Authorization: Bearer $token" -H "Content-Type: application/json" `
+  -d '{"question": "How long is the probation period for new team members?"}'
+```
+
+## Ingestion
+
+`python -m app.rag.ingestion.ingest_corpus <corpus>` (from `backend/`) reads
+`<corpus>/metadata/*.json` (`document_id`, `title`, `department`, `required_permission`, `file`,
+`source_url`, `licence`, `synthetic`), validates each file by extension and content (PDF, Office
+without macros, HTML, images, Markdown/text), extracts Markdown (Document Intelligence or local),
+removes front matter, chunks by headings (tables kept whole or split by rows with the header
+repeated, SEC `PART`/`ITEM` lines treated as headings), embeds `title | section + content` and
+replaces the document's chunks in the index (deterministic chunk IDs). `--dry-run` stops before
+embedding; `--recreate-index` rebuilds the index. Metadata whose permission does not belong to
+the department is rejected.
+
+## Configuration
+
+| Setting | Purpose |
+|---|---|
+| `EDI_ROUTER_MODEL__*` | Jev endpoint, key, model, `MIN_CONFIDENCE`, `FALLBACK` (`fail_closed` / `specialist_llm`) |
+| `EDI_RAG_MODEL__*`, `EDI_ANSWER_MODEL__*` | Mistral chat models for agents and synthesis |
+| `EDI_EMBEDDING_MODEL__*` | `mistral` / `mistral-embed` / `DIMENSIONS=1024` |
+| `EDI_SEARCH__ENDPOINT`, `__API_KEY`, `__INDEX_NAME`, `__TOP_K`, `__VECTOR_K`, `__SEMANTIC_CONFIGURATION` | Azure AI Search; no key = Entra ID (`DefaultAzureCredential`) |
+| `EDI_DOCUMENT_INTELLIGENCE__ENDPOINT`, `__API_KEY`, `__MODEL_ID` | Ingestion only |
+| `EDI_INGESTION__CHUNK_MAX_CHARS`, `__CHUNK_OVERLAP_CHARS`, `__MAX_FILE_BYTES`, `__EMBEDDING_BATCH_SIZE` | Chunking and batching |
+| `EDI_ASSISTANT__CHECKPOINTER` (`memory` / `postgres`), `__DEPARTMENT_THRESHOLD`, `__MAX_RETRIEVAL_ATTEMPTS`, `__HISTORY_TURNS`, `__MAX_QUESTION_CHARS`, `__RECURSION_LIMIT` | Orchestrator behaviour; `postgres` requires `EDI_DATABASE__POSTGRES_DSN` |
