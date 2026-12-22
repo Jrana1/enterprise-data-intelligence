@@ -1,0 +1,316 @@
+{
+  "description": "Public, real-world (non-synthetic) documents for RAG ingestion testing. Downloaded by knowledge_base/scripts/download_public_corpus.py into knowledge_base/public_corpus/downloads/ (git-ignored). Check each licence before redistribution.",
+  "sources": [
+    {
+      "id": "dol-fmla-employee-guide",
+      "title": "DOL - The Employee's Guide to the Family and Medical Leave Act",
+      "department": "HR",
+      "required_permission": "hr:read",
+      "kind": "file",
+      "url": "https://www.dol.gov/sites/dolgov/files/WHD/legacy/files/employeeguide.pdf",
+      "filename": "dol-fmla-employee-guide.pdf",
+      "licence": "US Government work (public domain)"
+    },
+    {
+      "id": "eeoc-know-your-rights",
+      "title": "EEOC - Know Your Rights: Workplace Discrimination is Illegal",
+      "department": "HR",
+      "required_permission": "hr:read",
+      "kind": "file",
+      "url": "https://www.eeoc.gov/sites/default/files/2023-06/22-088_EEOC_KnowYourRights6.12ScreenRdr.pdf",
+      "filename": "eeoc-know-your-rights.pdf",
+      "licence": "US Government work (public domain)"
+    },
+    {
+      "id": "osha-3885-safety-health-programs",
+      "title": "OSHA 3885 - Recommended Practices for Safety and Health Programs",
+      "department": "HR",
+      "required_permission": "hr:read",
+      "kind": "file",
+      "url": "https://www.osha.gov/sites/default/files/publications/OSHA3885.pdf",
+      "filename": "osha-3885-safety-health-programs.pdf",
+      "licence": "US Government work (public domain)",
+      "browser_user_agent": true
+    },
+    {
+      "id": "irs-pub-15-employer-tax-guide",
+      "title": "IRS Publication 15 - Employer's Tax Guide (payroll)",
+      "department": "HR",
+      "required_permission": "hr:sensitive:read",
+      "kind": "file",
+      "url": "https://www.irs.gov/pub/irs-pdf/p15.pdf",
+      "filename": "irs-pub-15-employer-tax-guide.pdf",
+      "licence": "US Government work (public domain)"
+    },
+    {
+      "id": "gitlab-hb-anti-harassment",
+      "title": "GitLab Handbook - Anti-Harassment Policy",
+      "department": "HR",
+      "required_permission": "hr:read",
+      "kind": "file",
+      "url": "https://gitlab.com/gitlab-com/content-sites/handbook/-/raw/main/content/handbook/people-group/anti-harassment.md",
+      "filename": "gitlab-hb-anti-harassment.md",
+      "licence": "MIT (gitlab-com/content-sites/handbook)"
+    },
+    {
+      "id": "gitlab-hb-promotions-transfers",
+      "title": "GitLab Handbook - Promotions and Transfers",
+      "department": "HR",
+      "required_permission": "hr:read",
+      "kind": "file",
+      "url": "https://gitlab.com/gitlab-com/content-sites/handbook/-/raw/main/content/handbook/people-group/promotions-transfers.md",
+      "filename": "gitlab-hb-promotions-transfers.md",
+      "licence": "MIT (gitlab-com/content-sites/handbook)"
+    },
+    {
+      "id": "gitlab-hb-contracts-probation",
+      "title": "GitLab Handbook - Contracts and Probation Periods",
+      "department": "HR",
+      "required_permission": "hr:read",
+      "kind": "file",
+      "url": "https://gitlab.com/gitlab-com/content-sites/handbook/-/raw/main/content/handbook/people-group/contracts-probation-periods.md",
+      "filename": "gitlab-hb-contracts-probation.md",
+      "licence": "MIT (gitlab-com/content-sites/handbook)"
+    },
+    {
+      "id": "gitlab-hb-relocation",
+      "title": "GitLab Handbook - Relocation",
+      "department": "HR",
+      "required_permission": "hr:read",
+      "kind": "file",
+      "url": "https://gitlab.com/gitlab-com/content-sites/handbook/-/raw/main/content/handbook/people-group/relocation.md",
+      "filename": "gitlab-hb-relocation.md",
+      "licence": "MIT (gitlab-com/content-sites/handbook)"
+    },
+    {
+      "id": "gitlab-hb-team-member-relations",
+      "title": "GitLab Handbook - Team Member Relations",
+      "department": "HR",
+      "required_permission": "hr:read",
+      "kind": "file",
+      "url": "https://gitlab.com/gitlab-com/content-sites/handbook/-/raw/main/content/handbook/people-group/team-member-relations.md",
+      "filename": "gitlab-hb-team-member-relations.md",
+      "licence": "MIT (gitlab-com/content-sites/handbook)"
+    },
+    {
+      "id": "gitlab-hb-talent-assessment",
+      "title": "GitLab Handbook - Talent Assessment",
+      "department": "HR",
+      "required_permission": "hr:sensitive:read",
+      "kind": "file",
+      "url": "https://gitlab.com/gitlab-com/content-sites/handbook/-/raw/main/content/handbook/people-group/talent-assessment.md",
+      "filename": "gitlab-hb-talent-assessment.md",
+      "licence": "MIT (gitlab-com/content-sites/handbook)"
+    },
+    {
+      "id": "gitlab-hb-incentives",
+      "title": "GitLab Handbook - Total Rewards: Incentives",
+      "department": "HR",
+      "required_permission": "hr:sensitive:read",
+      "kind": "file",
+      "url": "https://gitlab.com/gitlab-com/content-sites/handbook/-/raw/main/content/handbook/total-rewards/incentives.md",
+      "filename": "gitlab-hb-incentives.md",
+      "licence": "MIT (gitlab-com/content-sites/handbook)"
+    },
+    {
+      "id": "irs-pub-334-small-business-tax",
+      "title": "IRS Publication 334 - Tax Guide for Small Business",
+      "department": "SALES",
+      "required_permission": "sales:read",
+      "kind": "file",
+      "url": "https://www.irs.gov/pub/irs-pdf/p334.pdf",
+      "filename": "irs-pub-334-small-business-tax.pdf",
+      "licence": "US Government work (public domain)"
+    },
+    {
+      "id": "gitlab-hb-negotiate-to-close",
+      "title": "GitLab Handbook - Negotiate to Close",
+      "department": "SALES",
+      "required_permission": "sales:read",
+      "kind": "file",
+      "url": "https://gitlab.com/gitlab-com/content-sites/handbook/-/raw/main/content/handbook/sales/negotiate-to-close.md",
+      "filename": "gitlab-hb-negotiate-to-close.md",
+      "licence": "MIT (gitlab-com/content-sites/handbook)"
+    },
+    {
+      "id": "gitlab-hb-meddppicc",
+      "title": "GitLab Handbook - MEDDPPICC Qualification",
+      "department": "SALES",
+      "required_permission": "sales:read",
+      "kind": "file",
+      "url": "https://gitlab.com/gitlab-com/content-sites/handbook/-/raw/main/content/handbook/sales/meddppicc.md",
+      "filename": "gitlab-hb-meddppicc.md",
+      "licence": "MIT (gitlab-com/content-sites/handbook)"
+    },
+    {
+      "id": "gitlab-hb-territory-planning",
+      "title": "GitLab Handbook - Territory Planning",
+      "department": "SALES",
+      "required_permission": "sales:read",
+      "kind": "file",
+      "url": "https://gitlab.com/gitlab-com/content-sites/handbook/-/raw/main/content/handbook/sales/territory-planning.md",
+      "filename": "gitlab-hb-territory-planning.md",
+      "licence": "MIT (gitlab-com/content-sites/handbook)"
+    },
+    {
+      "id": "gitlab-hb-qualification-questions",
+      "title": "GitLab Handbook - Sales Qualification Questions",
+      "department": "SALES",
+      "required_permission": "sales:read",
+      "kind": "file",
+      "url": "https://gitlab.com/gitlab-com/content-sites/handbook/-/raw/main/content/handbook/sales/qualification-questions.md",
+      "filename": "gitlab-hb-qualification-questions.md",
+      "licence": "MIT (gitlab-com/content-sites/handbook)"
+    },
+    {
+      "id": "gitlab-hb-prospecting",
+      "title": "GitLab Handbook - Prospecting",
+      "department": "SALES",
+      "required_permission": "sales:read",
+      "kind": "file",
+      "url": "https://gitlab.com/gitlab-com/content-sites/handbook/-/raw/main/content/handbook/sales/prospecting.md",
+      "filename": "gitlab-hb-prospecting.md",
+      "licence": "MIT (gitlab-com/content-sites/handbook)"
+    },
+    {
+      "id": "gitlab-hb-customer-negotiations",
+      "title": "GitLab Handbook - Customer Negotiations",
+      "department": "SALES",
+      "required_permission": "sales:read",
+      "kind": "file",
+      "url": "https://gitlab.com/gitlab-com/content-sites/handbook/-/raw/main/content/handbook/legal/customer-negotiations.md",
+      "filename": "gitlab-hb-customer-negotiations.md",
+      "licence": "MIT (gitlab-com/content-sites/handbook)"
+    },
+    {
+      "id": "sec-fox-factory",
+      "title": "Fox Factory Holding Corp - SEC filings (bike suspension maker)",
+      "department": "SALES",
+      "required_permission": "sales:read",
+      "kind": "sec_filings",
+      "cik": "0001424929",
+      "forms": [
+        "10-K",
+        "10-Q"
+      ],
+      "licence": "SEC EDGAR public filing"
+    },
+    {
+      "id": "sec-dicks-sporting-goods",
+      "title": "Dick's Sporting Goods - SEC filings (sporting goods retailer)",
+      "department": "SALES",
+      "required_permission": "sales:read",
+      "kind": "sec_filings",
+      "cik": "0001089063",
+      "forms": [
+        "10-K",
+        "10-Q"
+      ],
+      "licence": "SEC EDGAR public filing"
+    },
+    {
+      "id": "sec-nike",
+      "title": "NIKE, Inc. - SEC filings (sporting goods manufacturer)",
+      "department": "SALES",
+      "required_permission": "sales:read",
+      "kind": "sec_filings",
+      "cik": "0000320187",
+      "forms": [
+        "10-K",
+        "10-Q"
+      ],
+      "licence": "SEC EDGAR public filing"
+    },
+    {
+      "id": "ecfr-16-cfr-1512-bicycles",
+      "title": "16 CFR Part 1512 - Requirements for Bicycles (CPSC)",
+      "department": "PURCHASING",
+      "required_permission": "purchasing:read",
+      "kind": "file",
+      "url": "https://www.ecfr.gov/api/renderer/v1/content/enhanced/current/title-16?part=1512",
+      "filename": "ecfr-16-cfr-1512-bicycles.html",
+      "licence": "US Government work (public domain)"
+    },
+    {
+      "id": "far-part-13-simplified-acquisition",
+      "title": "FAR Part 13 - Simplified Acquisition Procedures",
+      "department": "PURCHASING",
+      "required_permission": "purchasing:read",
+      "kind": "file",
+      "url": "https://www.acquisition.gov/far/part-13",
+      "filename": "far-part-13-simplified-acquisition.html",
+      "licence": "US Government work (public domain)"
+    },
+    {
+      "id": "far-part-15-contracting-by-negotiation",
+      "title": "FAR Part 15 - Contracting by Negotiation",
+      "department": "PURCHASING",
+      "required_permission": "purchasing:read",
+      "kind": "file",
+      "url": "https://www.acquisition.gov/far/part-15",
+      "filename": "far-part-15-contracting-by-negotiation.html",
+      "licence": "US Government work (public domain)"
+    },
+    {
+      "id": "gitlab-hb-procurement",
+      "title": "GitLab Handbook - Procurement",
+      "department": "PURCHASING",
+      "required_permission": "purchasing:read",
+      "kind": "file",
+      "url": "https://gitlab.com/gitlab-com/content-sites/handbook/-/raw/main/content/handbook/finance/procurement/_index.md",
+      "filename": "gitlab-hb-procurement.md",
+      "licence": "MIT (gitlab-com/content-sites/handbook)"
+    },
+    {
+      "id": "gitlab-hb-professional-services-agreement",
+      "title": "GitLab Handbook - Professional Services Agreement",
+      "department": "PURCHASING",
+      "required_permission": "purchasing:read",
+      "kind": "file",
+      "url": "https://gitlab.com/gitlab-com/content-sites/handbook/-/raw/main/content/handbook/legal/professional-services-agreement.md",
+      "filename": "gitlab-hb-professional-services-agreement.md",
+      "licence": "MIT (gitlab-com/content-sites/handbook)"
+    },
+    {
+      "id": "gitlab-hb-anti-corruption-policy",
+      "title": "GitLab Handbook - Anti-Corruption Policy",
+      "department": "PURCHASING",
+      "required_permission": "purchasing:read",
+      "kind": "file",
+      "url": "https://gitlab.com/gitlab-com/content-sites/handbook/-/raw/main/content/handbook/legal/anti-corruption-policy.md",
+      "filename": "gitlab-hb-anti-corruption-policy.md",
+      "licence": "MIT (gitlab-com/content-sites/handbook)"
+    },
+    {
+      "id": "gitlab-hb-reseller-agreement",
+      "title": "GitLab Handbook - Reseller Agreement",
+      "department": "PURCHASING",
+      "required_permission": "purchasing:read",
+      "kind": "file",
+      "url": "https://gitlab.com/gitlab-com/content-sites/handbook/-/raw/main/content/handbook/legal/reseller-agreement.md",
+      "filename": "gitlab-hb-reseller-agreement.md",
+      "licence": "MIT (gitlab-com/content-sites/handbook)"
+    },
+    {
+      "id": "far-full-pdf",
+      "title": "Federal Acquisition Regulation - full text (~2,000 pages)",
+      "department": "PURCHASING",
+      "required_permission": "purchasing:read",
+      "kind": "file",
+      "url": "https://www.acquisition.gov/sites/default/files/current/far/pdf/FAR.pdf",
+      "filename": "far-full.pdf",
+      "licence": "US Government work (public domain)",
+      "large": true
+    },
+    {
+      "id": "cuad-v1-contracts",
+      "title": "CUAD v1 - commercial contracts (Atticus Project)",
+      "department": "PURCHASING",
+      "required_permission": "purchasing:read",
+      "kind": "zip_pdfs",
+      "url": "https://zenodo.org/records/4595826/files/CUAD_v1.zip",
+      "licence": "CC BY 4.0 (The Atticus Project)",
+      "large": true
+    }
+  ]
+}
