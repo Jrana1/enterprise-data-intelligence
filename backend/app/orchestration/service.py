@@ -1,0 +1,133 @@
+"""Runs the assistant graph for the API: conversation scoping, streaming and resume."""
+
+import logging
+from collections.abc import AsyncIterator
+from typing import Any
+
+from langchain_core.messages import AIMessage, HumanMessage
+from langchain_core.runnables import RunnableConfig
+from langgraph.types import Command
+
+from app.agents.shared.context import AgentContext, AgentServices
+from app.orchestration.graph import (
+    FINAL_ANSWER_TAG,
+    AssistantGraph,
+    ClarificationResponse,
+    user_key,
+)
+from app.orchestration.state import AssistantInput, FinalAnswer
+from app.security.permissions import Department, Principal
+
+logger = logging.getLogger(__name__)
+
+AssistantEvent = dict[str, Any]
+
+
+class NoPendingClarificationError(LookupError):
+    """Resume was called but the conversation is not waiting for a clarification."""
+
+
+class AssistantService:
+    def __init__(self, graph: AssistantGraph, services: AgentServices) -> None:
+        self.graph = graph
+        self._services = services
+
+    def _config(self, principal: Principal, conversation_id: str) -> RunnableConfig:
+        # The thread is derived from the authenticated subject, so one user can never load or
+        # resume another user's conversation, whatever conversation ID they send.
+        return {
+            "configurable": {"thread_id": f"{user_key(principal.subject)}:{conversation_id}"},
+            "recursion_limit": self._services.settings.recursion_limit,
+        }
+
+    def _context(self, principal: Principal, request_id: str | None) -> AgentContext:
+        return AgentContext(principal=principal, services=self._services, request_id=request_id)
+
+    async def ask(
+        self,
+        principal: Principal,
+        conversation_id: str,
+        question: str,
+        *,
+        dashboard_department: Department | None = None,
+        request_id: str | None = None,
+    ) -> AsyncIterator[AssistantEvent]:
+        graph_input: AssistantInput = {
+            "question": question,
+            "dashboard_department": dashboard_department,
+        }
+        async for event in self._run(graph_input, principal, conversation_id, request_id):
+            yield event
+
+    async def resume(
+        self,
+        principal: Principal,
+        conversation_id: str,
+        response: ClarificationResponse,
+        *,
+        request_id: str | None = None,
+    ) -> AsyncIterator[AssistantEvent]:
+        snapshot = await self.graph.aget_state(self._config(principal, conversation_id))
+        if not snapshot.interrupts:
+            raise NoPendingClarificationError(conversation_id)
+        command: Command[Any] = Command(resume=response.model_dump(mode="json", exclude_none=True))
+        async for event in self._run(command, principal, conversation_id, request_id):
+            yield event
+
+    async def conversation(self, principal: Principal, conversation_id: str) -> dict[str, Any]:
+        snapshot = await self.graph.aget_state(self._config(principal, conversation_id))
+        messages = [
+            {"role": "user" if isinstance(m, HumanMessage) else "assistant", "content": m.content}
+            for m in snapshot.values.get("messages", [])
+            if isinstance(m, HumanMessage | AIMessage)
+        ]
+        final = snapshot.values.get("final")
+        return {
+            "conversation_id": conversation_id,
+            "messages": messages,
+            "last_answer": final.model_dump(mode="json")
+            if isinstance(final, FinalAnswer)
+            else None,
+            "pending_clarification": snapshot.interrupts[0].value if snapshot.interrupts else None,
+        }
+
+    async def _run(
+        self,
+        graph_input: AssistantInput | Command[Any],
+        principal: Principal,
+        conversation_id: str,
+        request_id: str | None,
+    ) -> AsyncIterator[AssistantEvent]:
+        config = self._config(principal, conversation_id)
+        async for part in self.graph.astream(
+            graph_input,
+            config,
+            context=self._context(principal, request_id),
+            stream_mode=["custom", "messages", "updates"],
+            subgraphs=True,
+            version="v2",
+        ):
+            event = _to_event(part)
+            if event is not None:
+                yield event
+        snapshot = await self.graph.aget_state(config)
+        if snapshot.interrupts:
+            yield {"event": "clarification", "data": snapshot.interrupts[0].value}
+            return
+        final = snapshot.values.get("final")
+        if isinstance(final, FinalAnswer):
+            yield {"event": "answer", "data": final.model_dump(mode="json")}
+
+
+def _to_event(part: Any) -> AssistantEvent | None:
+    mode = part.get("type")
+    data = part.get("data")
+    if mode == "custom" and isinstance(data, dict):
+        return {"event": "progress", "data": data}
+    if mode == "messages":
+        message, metadata = data
+        tags = metadata.get("tags") or []
+        content = getattr(message, "content", "")
+        if FINAL_ANSWER_TAG in tags and isinstance(content, str) and content:
+            return {"event": "token", "data": {"text": content}}
+    return None

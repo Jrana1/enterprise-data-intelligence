@@ -1,0 +1,428 @@
+"""Graph-level tests with stubbed router, retriever and chat models (no network)."""
+
+from collections.abc import Callable, Sequence
+from typing import Any
+
+import pytest
+from langchain_core.language_models.chat_models import BaseChatModel
+from langchain_core.messages import AIMessage, BaseMessage
+from langchain_core.outputs import ChatGeneration, ChatResult
+from langchain_core.runnables import RunnableLambda
+from langgraph.cache.memory import InMemoryCache
+from langgraph.checkpoint.memory import InMemorySaver
+from langgraph.store.memory import InMemoryStore
+from pydantic import BaseModel, PrivateAttr
+
+from app.agents.routing.contracts import (
+    Capability,
+    DepartmentRoute,
+    RoutingContext,
+    RoutingDecision,
+)
+from app.agents.shared.context import AgentServices
+from app.agents.shared.prompts import (
+    GroundedAnswer,
+    RelevanceGrade,
+    RewrittenQuery,
+    StandaloneQuestion,
+)
+from app.config import AssistantSettings
+from app.orchestration.graph import ClarificationResponse, build_graph
+from app.orchestration.service import AssistantService, NoPendingClarificationError
+from app.rag.models import Chunk, RetrievedChunk
+from app.security.permissions import Department, Permission, Principal
+
+Responder = Callable[[type[BaseModel], list[BaseMessage]], BaseModel]
+
+
+class FakeChatModel(BaseChatModel):
+    """Plain calls return `text`; structured calls are answered by `responder`."""
+
+    text: str = "combined answer"
+    _responder: Responder | None = PrivateAttr(default=None)
+    _calls: list[str] = PrivateAttr(default_factory=list)
+
+    @property
+    def _llm_type(self) -> str:
+        return "fake"
+
+    def _generate(self, messages: Any, stop: Any = None, run_manager: Any = None, **_: Any) -> Any:
+        self._calls.append("text")
+        return ChatResult(generations=[ChatGeneration(message=AIMessage(self.text))])
+
+    def with_structured_output(self, schema: Any, **_: Any) -> Any:  # type: ignore[override]
+        async def respond(messages: list[BaseMessage]) -> BaseModel:
+            self._calls.append(schema.__name__)
+            assert self._responder is not None
+            return self._responder(schema, messages)
+
+        return RunnableLambda(lambda _: None, afunc=respond)
+
+    @property
+    def calls(self) -> list[str]:
+        return self._calls
+
+
+def make_model(responder: Responder | None = None, text: str = "combined answer") -> FakeChatModel:
+    model = FakeChatModel(text=text)
+    model._responder = responder
+    return model
+
+
+class StubRouter:
+    def __init__(self, departments: set[Department], capability: Capability = Capability.RAG):
+        self.departments = frozenset(departments)
+        self.capability = capability
+        self.questions: list[str] = []
+
+    async def route(self, question: str, context: RoutingContext | None = None) -> RoutingDecision:
+        self.questions.append(question)
+        if self.capability is Capability.CLARIFICATION:
+            return RoutingDecision(
+                route=DepartmentRoute.UNKNOWN,
+                capability=Capability.CLARIFICATION,
+                department_confidence=0.2,
+                capability_confidence=0.2,
+                router_source="stub",
+            )
+        route = (
+            DepartmentRoute(next(iter(self.departments)).value)
+            if len(self.departments) == 1
+            else DepartmentRoute.MULTI_DEPARTMENT
+        )
+        return RoutingDecision(
+            route=route,
+            departments=self.departments,
+            capability=self.capability,
+            department_confidence=0.9,
+            capability_confidence=0.9,
+            router_source="stub",
+        )
+
+
+def chunk(department: Department, index: int, synthetic: bool = False) -> RetrievedChunk:
+    permission = {
+        Department.SALES: Permission.SALES_READ,
+        Department.HR: Permission.HR_READ,
+        Department.PURCHASING: Permission.PURCHASING_READ,
+    }[department]
+    return RetrievedChunk(
+        chunk=Chunk(
+            chunk_id=f"{department.value.lower()}-{index}",
+            document_id=f"{department.value.lower()}-doc",
+            chunk_index=index,
+            title=f"{department.value} policy",
+            content=f"{department.value} fact number {index}.",
+            department=department,
+            required_permission=permission,
+            synthetic=synthetic,
+        ),
+        score=1.0 / (index + 1),
+    )
+
+
+class StubRetriever:
+    def __init__(self, fail: set[Department] | None = None, empty_first: bool = False) -> None:
+        self.calls: list[tuple[str, Department, str]] = []
+        self.fail = fail or set()
+        self.empty_first = empty_first
+
+    async def retrieve(
+        self, query: str, department: Department, principal: Principal
+    ) -> Sequence[RetrievedChunk]:
+        self.calls.append((query, department, principal.subject))
+        if department in self.fail:
+            raise RuntimeError("search exploded")
+        if self.empty_first and len(self.calls) == 1:
+            return []
+        return [chunk(department, 0), chunk(department, 1)]
+
+
+def default_responder(schema: type[BaseModel], messages: list[BaseMessage]) -> BaseModel:
+    if schema is RelevanceGrade:
+        return RelevanceGrade(relevant_documents=[1], sufficient=True)
+    if schema is GroundedAnswer:
+        return GroundedAnswer(
+            answer="Answer from the policy [1].", citations=[1], insufficient_evidence=False
+        )
+    if schema is RewrittenQuery:
+        return RewrittenQuery(query="better query")
+    if schema is StandaloneQuestion:
+        return StandaloneQuestion(question="standalone follow-up question")
+    raise AssertionError(schema)
+
+
+PRINCIPALS = {
+    "hr": Principal(subject="henry", roles=frozenset({"hr_analyst"})),
+    "sales": Principal(subject="alice", roles=frozenset({"sales_analyst"})),
+    "two_no_cross": Principal(subject="tom", roles=frozenset({"sales_analyst", "hr_analyst"})),
+    "exec": Principal(subject="erin", roles=frozenset({"executive"})),
+    "nothing": Principal(subject="nobody", roles=frozenset({"knowledge_admin"})),
+}
+
+
+def make_service(
+    router: StubRouter,
+    retriever: StubRetriever | None = None,
+    rag_model: FakeChatModel | None = None,
+    answer_model: FakeChatModel | None = None,
+    **settings: Any,
+) -> tuple[AssistantService, StubRetriever, FakeChatModel, FakeChatModel]:
+    retriever = retriever or StubRetriever()
+    rag_model = rag_model or make_model(default_responder)
+    answer_model = answer_model or make_model(default_responder)
+    services = AgentServices(
+        router=router,
+        retriever=retriever,
+        rag_model=rag_model,
+        answer_model=answer_model,
+        settings=AssistantSettings(**settings),
+    )
+    graph = build_graph(checkpointer=InMemorySaver(), store=InMemoryStore(), cache=InMemoryCache())
+    return AssistantService(graph, services), retriever, rag_model, answer_model
+
+
+async def collect(stream: Any) -> list[dict[str, Any]]:
+    return [event async for event in stream]
+
+
+def final_of(events: list[dict[str, Any]]) -> dict[str, Any]:
+    answers: list[dict[str, Any]] = [e["data"] for e in events if e["event"] == "answer"]
+    assert len(answers) == 1, events
+    return answers[0]
+
+
+def progress(events: list[dict[str, Any]], kind: str) -> list[dict[str, Any]]:
+    return [e["data"] for e in events if e["event"] == "progress" and e["data"]["type"] == kind]
+
+
+# --- tests ------------------------------------------------------------------------------------
+
+
+async def test_single_department_answer_with_validated_citations() -> None:
+    service, retriever, _, answer_model = make_service(StubRouter({Department.HR}))
+
+    events = await collect(service.ask(PRINCIPALS["hr"], "c1", "How much leave do I get?"))
+
+    final = final_of(events)
+    assert final["status"] == "answered"
+    assert final["answer"] == "Answer from the policy [H1]."
+    assert [c["chunk_id"] for c in final["citations"]] == ["hr-0"]
+    assert final["router_source"] == "stub"
+    assert retriever.calls == [("How much leave do I get?", Department.HR, "henry")]
+    assert progress(events, "routing")[0]["departments"] == ["HR"]
+    assert progress(events, "department_finished") == [
+        {"type": "department_finished", "department": "HR", "status": "answered"}
+    ]
+    # A single department answer is returned as-is: no synthesis call.
+    assert answer_model.calls == []
+
+
+async def test_denied_department_never_reaches_retrieval_or_models() -> None:
+    service, retriever, rag_model, answer_model = make_service(StubRouter({Department.HR}))
+
+    final = final_of(await collect(service.ask(PRINCIPALS["sales"], "c1", "Salary bands?")))
+
+    assert final["status"] == "refused"
+    assert "Human Resources" in final["answer"]
+    assert retriever.calls == []
+    assert rag_model.calls == []
+    assert answer_model.calls == []
+
+
+async def test_partially_authorized_request_searches_only_readable_department() -> None:
+    service, retriever, _, _ = make_service(StubRouter({Department.SALES, Department.HR}))
+
+    final = final_of(await collect(service.ask(PRINCIPALS["sales"], "c1", "Discounts and pay?")))
+
+    assert final["status"] == "answered"
+    assert {call[1] for call in retriever.calls} == {Department.SALES}
+    assert any("Human Resources documents were not searched" in n for n in final["notes"])
+
+
+async def test_multiple_departments_require_cross_department_permission() -> None:
+    service, retriever, _, _ = make_service(StubRouter({Department.SALES, Department.HR}))
+
+    final = final_of(
+        await collect(service.ask(PRINCIPALS["two_no_cross"], "c1", "Compare pay and discounts"))
+    )
+
+    assert final["status"] == "refused"
+    assert "cross-department" in final["answer"]
+    assert retriever.calls == []
+
+
+async def test_cross_department_runs_agents_in_parallel_and_synthesizes() -> None:
+    answer_model = make_model(
+        default_responder, text="Sales says [S1]. HR says [H1]. Made up [P9]."
+    )
+    service, retriever, _, _ = make_service(
+        StubRouter({Department.SALES, Department.HR}), answer_model=answer_model
+    )
+
+    events = await collect(service.ask(PRINCIPALS["exec"], "c1", "Compare policies"))
+
+    final = final_of(events)
+    assert final["status"] == "answered"
+    assert final["answer"] == "Sales says [S1]. HR says [H1]. Made up ."
+    assert sorted(c["ref"] for c in final["citations"]) == ["H1", "S1"]
+    assert {call[1] for call in retriever.calls} == {Department.SALES, Department.HR}
+    assert answer_model.calls == ["text"]
+    assert any(e["event"] == "token" for e in events)
+
+
+async def test_insufficient_results_trigger_query_rewrite_and_second_retrieval() -> None:
+    grades = iter([False, True])
+
+    def responder(schema: type[BaseModel], messages: list[BaseMessage]) -> BaseModel:
+        if schema is RelevanceGrade:
+            return RelevanceGrade(relevant_documents=[1], sufficient=next(grades))
+        return default_responder(schema, messages)
+
+    service, retriever, rag_model, _ = make_service(
+        StubRouter({Department.HR}), rag_model=make_model(responder)
+    )
+
+    events = await collect(service.ask(PRINCIPALS["hr"], "c1", "leave?"))
+
+    assert final_of(events)["status"] == "answered"
+    assert [call[0] for call in retriever.calls] == ["leave?", "better query"]
+    assert rag_model.calls == [
+        "RelevanceGrade",
+        "RewrittenQuery",
+        "RelevanceGrade",
+        "GroundedAnswer",
+    ]
+    assert [p["attempt"] for p in progress(events, "retrieval")] == [1, 2]
+
+
+async def test_retrieval_attempts_are_bounded() -> None:
+    def responder(schema: type[BaseModel], messages: list[BaseMessage]) -> BaseModel:
+        if schema is RelevanceGrade:
+            return RelevanceGrade(relevant_documents=[], sufficient=False)
+        return default_responder(schema, messages)
+
+    service, retriever, _, _ = make_service(
+        StubRouter({Department.HR}), rag_model=make_model(responder), max_retrieval_attempts=3
+    )
+
+    final = final_of(await collect(service.ask(PRINCIPALS["hr"], "c1", "unknown topic")))
+
+    assert final["status"] == "insufficient_evidence"
+    assert final["citations"] == []
+    assert len(retriever.calls) == 3
+
+
+async def test_invented_citations_are_removed() -> None:
+    def responder(schema: type[BaseModel], messages: list[BaseMessage]) -> BaseModel:
+        if schema is GroundedAnswer:
+            return GroundedAnswer(answer="Claim [7].", citations=[5], insufficient_evidence=False)
+        return default_responder(schema, messages)
+
+    service, _, _, _ = make_service(StubRouter({Department.HR}), rag_model=make_model(responder))
+
+    final = final_of(await collect(service.ask(PRINCIPALS["hr"], "c1", "q")))
+
+    assert final["status"] == "insufficient_evidence"
+    assert final["answer"] == "Claim ."
+    assert final["citations"] == []
+
+
+async def test_failing_department_is_isolated_by_error_handler() -> None:
+    service, _, _, _ = make_service(
+        StubRouter({Department.SALES, Department.HR}),
+        StubRetriever(fail={Department.SALES}),
+        answer_model=make_model(default_responder, text="HR says [H1]."),
+    )
+
+    final = final_of(await collect(service.ask(PRINCIPALS["exec"], "c1", "Compare")))
+
+    assert final["status"] == "partial"
+    assert final["answer"] == "HR says [H1]."
+    assert "Document search failed for: Sales." in final["notes"]
+
+
+async def test_clarification_interrupt_and_resume_goes_back_through_the_gate() -> None:
+    router = StubRouter(set(), Capability.CLARIFICATION)
+    service, retriever, _, _ = make_service(router)
+    principal = PRINCIPALS["two_no_cross"]
+
+    events = await collect(service.ask(principal, "c1", "what about it?"))
+
+    clarification = [e["data"] for e in events if e["event"] == "clarification"]
+    assert [o["value"] for o in clarification[0]["options"]] == ["HR", "SALES"]
+    assert not any(e["event"] == "answer" for e in events)
+    assert (await service.conversation(principal, "c1"))["pending_clarification"] is not None
+
+    final = final_of(
+        await collect(
+            service.resume(principal, "c1", ClarificationResponse(departments=[Department.HR]))
+        )
+    )
+    assert final["status"] == "answered"
+    assert final["router_source"] == "user_clarification"
+    assert {call[1] for call in retriever.calls} == {Department.HR}
+
+    # The chosen department is remembered (long-term store) and suggested next time.
+    events = await collect(service.ask(principal, "c2", "and this?"))
+    clarification = [e["data"] for e in events if e["event"] == "clarification"]
+    assert clarification[0]["suggested"] == ["HR"]
+
+
+async def test_clarification_choice_is_still_authorized() -> None:
+    service, retriever, _, _ = make_service(StubRouter(set(), Capability.CLARIFICATION))
+    principal = PRINCIPALS["sales"]
+    await collect(service.ask(principal, "c1", "hmm"))
+
+    final = final_of(
+        await collect(
+            service.resume(principal, "c1", ClarificationResponse(departments=[Department.HR]))
+        )
+    )
+
+    assert final["status"] == "refused"
+    assert retriever.calls == []
+
+
+async def test_resume_without_pending_clarification_is_rejected() -> None:
+    service, _, _, _ = make_service(StubRouter({Department.HR}))
+
+    with pytest.raises(NoPendingClarificationError):
+        await collect(service.resume(PRINCIPALS["hr"], "c1", ClarificationResponse(question="x")))
+
+
+async def test_follow_up_questions_use_conversation_memory() -> None:
+    router = StubRouter({Department.HR})
+    service, _, _, answer_model = make_service(router)
+    principal = PRINCIPALS["hr"]
+
+    await collect(service.ask(principal, "c1", "How much leave do I get?"))
+    await collect(service.ask(principal, "c1", "And for part-time staff?"))
+
+    assert router.questions == ["How much leave do I get?", "standalone follow-up question"]
+    assert answer_model.calls == ["StandaloneQuestion"]
+    conversation = await service.conversation(principal, "c1")
+    assert [m["role"] for m in conversation["messages"]] == [
+        "user",
+        "assistant",
+        "user",
+        "assistant",
+    ]
+
+
+async def test_conversations_are_isolated_per_user() -> None:
+    service, _, _, _ = make_service(StubRouter({Department.HR}))
+    await collect(service.ask(PRINCIPALS["hr"], "shared-id", "How much leave do I get?"))
+
+    other = await service.conversation(PRINCIPALS["exec"], "shared-id")
+
+    assert other["messages"] == []
+    assert other["last_answer"] is None
+
+
+async def test_document_only_note_for_database_questions() -> None:
+    service, _, _, _ = make_service(StubRouter({Department.HR}, Capability.SQL))
+
+    final = final_of(await collect(service.ask(PRINCIPALS["hr"], "c1", "How many employees?")))
+
+    assert any("Live database figures are not available" in n for n in final["notes"])
