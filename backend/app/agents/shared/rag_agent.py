@@ -1,0 +1,291 @@
+"""Department RAG agent as a LangGraph subgraph.
+
+    START -> prepare -> retrieve -> grade --(sufficient | out of attempts)--> generate -> END
+                          ^           |
+                          +- rewrite <+ (insufficient, attempts left)
+
+- Input/output schemas keep the subgraph's private state (chunks, grades) out of the parent.
+- Retrieval re-checks authorization (DepartmentRetriever) with the principal from the runtime
+  context, so a Send with a forged department cannot read another department's documents.
+- Citations are validated against the retrieved chunks; unknown markers are removed.
+"""
+
+import re
+from collections.abc import Sequence
+from typing import Any, TypedDict
+
+from azure.core.exceptions import HttpResponseError, ServiceRequestError
+from httpx import HTTPError
+from langchain_core.messages import HumanMessage, SystemMessage
+from langgraph.config import get_stream_writer
+from langgraph.errors import NodeTimeoutError
+from langgraph.graph import END, START, StateGraph
+from langgraph.graph.state import CompiledStateGraph
+from langgraph.runtime import Runtime
+from langgraph.types import RetryPolicy
+
+from app.agents.shared.context import AgentContext
+from app.agents.shared.prompts import (
+    DepartmentProfile,
+    GroundedAnswer,
+    RelevanceGrade,
+    RewrittenQuery,
+    answer_system,
+    format_documents,
+    grade_system,
+    rewrite_system,
+)
+from app.agents.shared.schemas import CITATION_PREFIX, AgentStatus, Citation, DepartmentResult
+from app.observability.graph_tracing import traced_node
+from app.rag.models import RetrievedChunk
+from app.security.permissions import Department
+
+_MARKER = re.compile(r"\[(\d{1,3})\]")
+_MAX_CONTEXT_CHUNKS = 8
+
+
+class DepartmentAgentInput(TypedDict):
+    department: Department
+    question: str
+
+
+class DepartmentAgentOutput(TypedDict):
+    department_results: list[DepartmentResult]
+
+
+class DepartmentAgentState(DepartmentAgentInput, total=False):
+    query: str
+    attempts: int
+    queries: list[str]
+    chunks: list[RetrievedChunk]
+    relevant: list[RetrievedChunk]
+    sufficient: bool
+    department_results: list[DepartmentResult]
+
+
+def is_transient(exc: Exception) -> bool:
+    """Retry network hiccups and throttling, never authorization or validation errors."""
+    if isinstance(exc, HttpResponseError):
+        return exc.status_code is None or exc.status_code == 429 or exc.status_code >= 500
+    return isinstance(exc, (ServiceRequestError, HTTPError, TimeoutError, NodeTimeoutError))
+
+
+TRANSIENT_RETRY = RetryPolicy(max_attempts=3, initial_interval=0.5, retry_on=is_transient)
+
+DepartmentAgentGraph = CompiledStateGraph[
+    DepartmentAgentState, AgentContext, DepartmentAgentInput, DepartmentAgentOutput
+]
+
+
+def build_department_agent(profile: DepartmentProfile) -> DepartmentAgentGraph:
+    department = profile.department
+
+    @traced_node(f"{department.value.lower()}.prepare")
+    async def prepare(state: DepartmentAgentState) -> dict[str, Any]:
+        if state["department"] is not department:
+            raise ValueError("department agent received a request for another department")
+        get_stream_writer()({"type": "department_started", "department": department.value})
+        return {"query": state["question"], "attempts": 0, "queries": [], "chunks": []}
+
+    @traced_node(f"{department.value.lower()}.retrieve")
+    async def retrieve(
+        state: DepartmentAgentState, runtime: Runtime[AgentContext]
+    ) -> dict[str, Any]:
+        ctx = runtime.context
+        results = await ctx.services.retriever.retrieve(state["query"], department, ctx.principal)
+        merged = _merge_chunks(state.get("chunks", []), results)
+        attempts = state.get("attempts", 0) + 1
+        get_stream_writer()(
+            {
+                "type": "retrieval",
+                "department": department.value,
+                "attempt": attempts,
+                "results": len(results),
+            }
+        )
+        return {
+            "chunks": merged,
+            "attempts": attempts,
+            "queries": [*state.get("queries", []), state["query"]],
+        }
+
+    @traced_node(f"{department.value.lower()}.grade")
+    async def grade(state: DepartmentAgentState, runtime: Runtime[AgentContext]) -> dict[str, Any]:
+        chunks = state.get("chunks", [])
+        if not chunks:
+            return {"relevant": [], "sufficient": False}
+        model = runtime.context.services.rag_model.with_structured_output(RelevanceGrade)
+        raw = await model.ainvoke(
+            [
+                SystemMessage(grade_system(profile)),
+                HumanMessage(
+                    f"Question: {state['question']}\n\nDocuments:\n{format_documents(chunks)}"
+                ),
+            ]
+        )
+        result = raw if isinstance(raw, RelevanceGrade) else RelevanceGrade.model_validate(raw)
+        keep = {n for n in result.relevant_documents if 1 <= n <= len(chunks)}
+        relevant = [c for n, c in enumerate(chunks, start=1) if n in keep]
+        return {"relevant": relevant, "sufficient": result.sufficient and bool(relevant)}
+
+    def after_grade(state: DepartmentAgentState, runtime: Runtime[AgentContext]) -> str:
+        max_attempts = runtime.context.services.settings.max_retrieval_attempts
+        if state.get("sufficient") or state.get("attempts", 0) >= max_attempts:
+            return "generate"
+        return "rewrite"
+
+    @traced_node(f"{department.value.lower()}.rewrite")
+    async def rewrite(
+        state: DepartmentAgentState, runtime: Runtime[AgentContext]
+    ) -> dict[str, Any]:
+        model = runtime.context.services.rag_model.with_structured_output(RewrittenQuery)
+        tried = "\n".join(f"- {q}" for q in state.get("queries", []))
+        raw = await model.ainvoke(
+            [
+                SystemMessage(rewrite_system(profile)),
+                HumanMessage(f"Question: {state['question']}\nQueries already tried:\n{tried}"),
+            ]
+        )
+        result = raw if isinstance(raw, RewrittenQuery) else RewrittenQuery.model_validate(raw)
+        query = result.query.strip()
+        if query.lower() in {q.lower() for q in state.get("queries", [])}:
+            query = f"{query} {profile.display_name} policy"
+        get_stream_writer()({"type": "query_rewritten", "department": department.value})
+        return {"query": query}
+
+    @traced_node(f"{department.value.lower()}.generate")
+    async def generate(
+        state: DepartmentAgentState, runtime: Runtime[AgentContext]
+    ) -> dict[str, Any]:
+        relevant = _top(state.get("relevant") or [])
+        attempts = state.get("attempts", 0)
+        queries = state.get("queries", [])
+        if not relevant:
+            result = DepartmentResult(
+                department=department,
+                status=AgentStatus.INSUFFICIENT_EVIDENCE,
+                answer=(
+                    f"I could not find {profile.display_name} documents that answer this question."
+                ),
+                retrieval_attempts=attempts,
+                queries=queries,
+            )
+        else:
+            model = runtime.context.services.rag_model.with_structured_output(GroundedAnswer)
+            raw = await model.ainvoke(
+                [
+                    SystemMessage(answer_system(profile)),
+                    HumanMessage(
+                        f"Question: {state['question']}\n\nDocuments:\n{format_documents(relevant)}"
+                    ),
+                ]
+            )
+            grounded = (
+                raw if isinstance(raw, GroundedAnswer) else GroundedAnswer.model_validate(raw)
+            )
+            result = build_result(department, grounded, relevant, attempts, queries)
+        get_stream_writer()(
+            {
+                "type": "department_finished",
+                "department": department.value,
+                "status": result.status.value,
+            }
+        )
+        return {"department_results": [result]}
+
+    builder = StateGraph(
+        DepartmentAgentState,
+        context_schema=AgentContext,
+        input_schema=DepartmentAgentInput,
+        output_schema=DepartmentAgentOutput,
+    )
+    builder.add_node("prepare", prepare)
+    builder.add_node("retrieve", retrieve, retry_policy=TRANSIENT_RETRY, timeout=30)
+    builder.add_node("grade", grade, retry_policy=TRANSIENT_RETRY, timeout=60)
+    builder.add_node("rewrite", rewrite, retry_policy=TRANSIENT_RETRY, timeout=60)
+    builder.add_node("generate", generate, retry_policy=TRANSIENT_RETRY, timeout=90)
+    builder.add_edge(START, "prepare")
+    builder.add_edge("prepare", "retrieve")
+    builder.add_edge("retrieve", "grade")
+    builder.add_conditional_edges("grade", after_grade, ["generate", "rewrite"])
+    builder.add_edge("rewrite", "retrieve")
+    builder.add_edge("generate", END)
+    return builder.compile(name=f"{department.value.lower()}_agent")
+
+
+def build_result(
+    department: Department,
+    grounded: GroundedAnswer,
+    chunks: Sequence[RetrievedChunk],
+    attempts: int,
+    queries: list[str],
+) -> DepartmentResult:
+    """Keep only citations of documents that were provided; rewrite [n] to department refs."""
+    prefix = CITATION_PREFIX[department]
+    used = sorted(
+        {int(n) for n in _MARKER.findall(grounded.answer) if 1 <= int(n) <= len(chunks)}
+        | {n for n in grounded.citations if 1 <= n <= len(chunks)}
+    )
+
+    def replace(match: re.Match[str]) -> str:
+        number = int(match.group(1))
+        return f"[{prefix}{number}]" if 1 <= number <= len(chunks) else ""
+
+    answer = _MARKER.sub(replace, grounded.answer).strip()
+    citations = [_citation(f"{prefix}{n}", chunks[n - 1]) for n in used]
+    status = (
+        AgentStatus.ANSWERED
+        if citations and not grounded.insufficient_evidence
+        else AgentStatus.INSUFFICIENT_EVIDENCE
+    )
+    return DepartmentResult(
+        department=department,
+        status=status,
+        answer=answer,
+        citations=citations,
+        retrieval_attempts=attempts,
+        queries=queries,
+    )
+
+
+def failed_result(department: Department, error_code: str) -> DepartmentResult:
+    return DepartmentResult(
+        department=department,
+        status=AgentStatus.FAILED,
+        answer="The document search for this department is temporarily unavailable.",
+        error_code=error_code,
+    )
+
+
+def _citation(ref: str, item: RetrievedChunk) -> Citation:
+    chunk = item.chunk
+    return Citation(
+        ref=ref,
+        chunk_id=chunk.chunk_id,
+        document_id=chunk.document_id,
+        title=chunk.title,
+        section=chunk.section,
+        department=chunk.department,
+        source_url=chunk.source_url,
+        synthetic=chunk.synthetic,
+        snippet=chunk.content[:400],
+    )
+
+
+def _merge_chunks(
+    existing: Sequence[RetrievedChunk], new: Sequence[RetrievedChunk]
+) -> list[RetrievedChunk]:
+    best: dict[str, RetrievedChunk] = {c.chunk.chunk_id: c for c in existing}
+    for item in new:
+        current = best.get(item.chunk.chunk_id)
+        if current is None or _rank(item) > _rank(current):
+            best[item.chunk.chunk_id] = item
+    return sorted(best.values(), key=_rank, reverse=True)
+
+
+def _rank(item: RetrievedChunk) -> float:
+    return item.reranker_score if item.reranker_score is not None else item.score
+
+
+def _top(chunks: Sequence[RetrievedChunk]) -> list[RetrievedChunk]:
+    return list(chunks)[:_MAX_CONTEXT_CHUNKS]
