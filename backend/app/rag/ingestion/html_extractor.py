@@ -88,6 +88,17 @@ def extract_html(data: bytes, *, max_bytes: int = MAX_HTML_BYTES) -> ExtractedDo
     )
 
 
+def html_table_to_markdown(table_html: str) -> str:
+    """Render one HTML <table> (e.g. from Document Intelligence output) as Markdown."""
+    soup = BeautifulSoup(table_html, "lxml")
+    table = soup.find("table")
+    if not isinstance(table, Tag):
+        return _clean(soup.get_text(" "))
+    renderer = _MarkdownRenderer()
+    renderer.render_table(table)
+    return "\n\n".join(renderer.blocks)
+
+
 def _is_hidden(tag: Tag) -> bool:
     if tag.has_attr("hidden") or tag.get("aria-hidden") == "true":
         return True
@@ -140,7 +151,7 @@ class _MarkdownRenderer:
                 self.blocks.append(f"{'#' * _HEADINGS[name]} {text}")
         elif name == "table":
             self.flush()
-            self._render_table(tag)
+            self.render_table(tag)
         elif name in {"ul", "ol"}:
             self.flush()
             self._list_depth += 1
@@ -156,7 +167,7 @@ class _MarkdownRenderer:
         else:
             self.visit(tag)
 
-    def _render_table(self, table: Tag) -> None:
+    def render_table(self, table: Tag) -> None:
         rows = _table_grid(table)
         if not rows:
             return
