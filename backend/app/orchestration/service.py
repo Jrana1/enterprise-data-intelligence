@@ -13,6 +13,7 @@ from app.orchestration.graph import (
     FINAL_ANSWER_TAG,
     AssistantGraph,
     ClarificationResponse,
+    is_visible,
     user_key,
 )
 from app.orchestration.state import AssistantInput, FinalAnswer
@@ -21,6 +22,7 @@ from app.security.permissions import Department, Principal
 logger = logging.getLogger(__name__)
 
 AssistantEvent = dict[str, Any]
+REDACTED = "[Hidden: you no longer have access to the documents this answer was based on.]"
 
 
 class NoPendingClarificationError(LookupError):
@@ -76,18 +78,25 @@ class AssistantService:
 
     async def conversation(self, principal: Principal, conversation_id: str) -> dict[str, Any]:
         snapshot = await self.graph.aget_state(self._config(principal, conversation_id))
-        messages = [
-            {"role": "user" if isinstance(m, HumanMessage) else "assistant", "content": m.content}
-            for m in snapshot.values.get("messages", [])
-            if isinstance(m, HumanMessage | AIMessage)
-        ]
+        messages = []
+        for message in snapshot.values.get("messages", []):
+            if not isinstance(message, HumanMessage | AIMessage):
+                continue
+            visible = is_visible(message, principal)
+            messages.append(
+                {
+                    "role": "user" if isinstance(message, HumanMessage) else "assistant",
+                    "content": message.content if visible else REDACTED,
+                }
+            )
         final = snapshot.values.get("final")
+        last_answer = None
+        if isinstance(final, FinalAnswer) and set(final.departments) <= principal.departments:
+            last_answer = final.model_dump(mode="json")
         return {
             "conversation_id": conversation_id,
             "messages": messages,
-            "last_answer": final.model_dump(mode="json")
-            if isinstance(final, FinalAnswer)
-            else None,
+            "last_answer": last_answer,
             "pending_clarification": snapshot.interrupts[0].value if snapshot.interrupts else None,
         }
 

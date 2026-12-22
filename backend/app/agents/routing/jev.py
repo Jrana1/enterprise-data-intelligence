@@ -10,6 +10,8 @@ authorization is enforced afterwards by the orchestrator's gate.
 
 import asyncio
 import logging
+import time
+from collections import OrderedDict
 from typing import Any
 
 import httpx
@@ -268,33 +270,91 @@ class LlmRouter:
 
 
 class FallbackRouter:
-    """Primary router with an explicit, traced fallback policy. Never substitutes silently."""
+    """Primary router with an explicit, traced fallback policy. Never substitutes silently.
+
+    Each router gets a time budget; running out counts as "unavailable", so the fallback policy
+    still applies instead of the whole request failing.
+    """
 
     def __init__(
         self,
         primary: Router | None,
         policy: RouterFallback,
         fallback: Router | None = None,
+        *,
+        primary_timeout: float = 30.0,
+        fallback_timeout: float = 60.0,
     ) -> None:
         self._primary = primary
         self._policy = policy
         self._fallback = fallback
+        self._primary_timeout = primary_timeout
+        self._fallback_timeout = fallback_timeout
 
     async def route(self, question: str, context: RoutingContext | None = None) -> RoutingDecision:
         primary_decision: RoutingDecision | None = None
         if self._primary is not None:
-            try:
-                primary_decision = await self._primary.route(question, context)
-            except RouterUnavailableError as exc:
-                logger.warning("Primary router unavailable", extra={"error": str(exc)})
+            primary_decision = await _bounded(
+                self._primary, question, context, self._primary_timeout, "Primary"
+            )
         fallback = self._fallback if self._policy is RouterFallback.SPECIALIST_LLM else None
         if primary_decision is not None and (
             primary_decision.capability is not Capability.CLARIFICATION or fallback is None
         ):
             return primary_decision
         if fallback is not None:
-            try:
-                return await fallback.route(question, context)
-            except RouterUnavailableError as exc:
-                logger.warning("Fallback router unavailable", extra={"error": str(exc)})
+            decision = await _bounded(
+                fallback, question, context, self._fallback_timeout, "Fallback"
+            )
+            if decision is not None:
+                return decision
         return primary_decision or clarification("fail_closed")
+
+
+async def _bounded(
+    router: Router, question: str, context: RoutingContext | None, budget: float, label: str
+) -> RoutingDecision | None:
+    try:
+        async with asyncio.timeout(budget):
+            return await router.route(question, context)
+    except (RouterUnavailableError, TimeoutError) as exc:
+        logger.warning(f"{label} router unavailable", extra={"error": type(exc).__name__})
+        return None
+
+
+class CachingRouter:
+    """Reuses successful Jev decisions for identical questions (bounded TTL + LRU).
+
+    Degraded decisions (fail_closed, LLM fallback, clarification) are never cached, so a router
+    outage does not outlive its recovery.
+    """
+
+    def __init__(self, inner: Router, *, ttl_seconds: int, max_entries: int) -> None:
+        self._inner = inner
+        self._ttl = ttl_seconds
+        self._max = max_entries
+        self._entries: OrderedDict[tuple[str, str | None], tuple[float, RoutingDecision]] = (
+            OrderedDict()
+        )
+
+    async def route(self, question: str, context: RoutingContext | None = None) -> RoutingDecision:
+        dashboard = context.dashboard_department if context else None
+        key = (question, dashboard.value if dashboard else None)
+        now = time.monotonic()
+        cached = self._entries.get(key)
+        if cached is not None and now - cached[0] < self._ttl:
+            self._entries.move_to_end(key)
+            return cached[1]
+        decision = await self._inner.route(question, context)
+        if (
+            self._ttl > 0
+            and decision.router_source.startswith("jev:")
+            and decision.capability is not Capability.CLARIFICATION
+        ):
+            self._entries[key] = (now, decision)
+            self._entries.move_to_end(key)
+            while len(self._entries) > self._max:
+                self._entries.popitem(last=False)
+        else:
+            self._entries.pop(key, None)
+        return decision

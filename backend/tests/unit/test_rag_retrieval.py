@@ -107,3 +107,11 @@ async def test_retriever_drops_chunks_outside_the_access_filter() -> None:
     results = await retriever.retrieve("leave", Department.HR, hr_analyst)
 
     assert [r.chunk.chunk_id for r in results] == ["ok"]
+
+
+async def test_retriever_drops_chunks_whose_permission_belongs_to_another_department() -> None:
+    mislabelled = _chunk(Department.HR, Permission.SALES_READ, "mislabelled")
+    retriever = DepartmentRetriever(_Embedder(), _Search([mislabelled]), top_k=5)
+    executive = Principal(subject="u", roles=frozenset({"executive"}))
+
+    assert await retriever.retrieve("pay", Department.HR, executive) == []

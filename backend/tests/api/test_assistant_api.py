@@ -172,3 +172,48 @@ def test_stream_errors_are_generic(settings: Any, verifier: Any, make_token: Any
     assert events[-1][0] == "error"
     assert events[-1][1]["code"] == "assistant_error"
     assert "secret" not in response.text
+
+
+def test_rate_limit_returns_429_with_retry_after(
+    settings: Any, verifier: Any, make_token: Any
+) -> None:
+    limited = settings.model_copy(
+        update={"assistant": settings.assistant.model_copy(update={"requests_per_minute": 1})}
+    )
+    client = _client(limited, verifier, StubRouter({Department.HR}))
+    headers = _auth(make_token, ["hr_analyst"])
+
+    first = client.post(f"{MESSAGES}?stream=false", json={"question": "Leave?"}, headers=headers)
+    second = client.post(f"{MESSAGES}?stream=false", json={"question": "Leave?"}, headers=headers)
+    other_user = client.post(
+        f"{MESSAGES}?stream=false",
+        json={"question": "Leave?"},
+        headers=_auth(make_token, ["hr_analyst"], sub="someone-else"),
+    )
+
+    assert first.status_code == 200
+    assert second.status_code == 429
+    assert int(second.headers["Retry-After"]) > 0
+    assert other_user.status_code == 200
+
+
+def test_concurrency_slot_is_released_after_each_request(
+    settings: Any, verifier: Any, make_token: Any
+) -> None:
+    single = settings.model_copy(
+        update={"assistant": settings.assistant.model_copy(update={"max_concurrent_requests": 1})}
+    )
+    client = _client(single, verifier, StubRouter({Department.HR}))
+    headers = _auth(make_token, ["hr_analyst"])
+
+    streamed = client.post(MESSAGES, json={"question": "Leave?"}, headers=headers)
+    as_json = client.post(f"{MESSAGES}?stream=false", json={"question": "More?"}, headers=headers)
+    not_pending = client.post(CLARIFY, json={"departments": ["HR"]}, headers=headers)
+    after_conflict = client.post(
+        f"{MESSAGES}?stream=false", json={"question": "Again?"}, headers=headers
+    )
+
+    assert streamed.status_code == 200
+    assert as_json.status_code == 200
+    assert not_pending.status_code == 409
+    assert after_conflict.status_code == 200

@@ -8,8 +8,6 @@ from langchain_core.language_models.chat_models import BaseChatModel
 from langchain_core.messages import AIMessage, BaseMessage
 from langchain_core.outputs import ChatGeneration, ChatResult
 from langchain_core.runnables import RunnableLambda
-from langgraph.cache.memory import InMemoryCache
-from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.store.memory import InMemoryStore
 from pydantic import BaseModel, PrivateAttr
 
@@ -27,6 +25,7 @@ from app.agents.shared.prompts import (
     StandaloneQuestion,
 )
 from app.config import AssistantSettings
+from app.orchestration.checkpointing import BoundedInMemorySaver
 from app.orchestration.graph import ClarificationResponse, build_graph
 from app.orchestration.service import AssistantService, NoPendingClarificationError
 from app.rag.models import Chunk, RetrievedChunk
@@ -178,7 +177,7 @@ def make_service(
         answer_model=answer_model,
         settings=AssistantSettings(**settings),
     )
-    graph = build_graph(checkpointer=InMemorySaver(), store=InMemoryStore(), cache=InMemoryCache())
+    graph = build_graph(checkpointer=BoundedInMemorySaver(max_threads=50), store=InMemoryStore())
     return AssistantService(graph, services), retriever, rag_model, answer_model
 
 
@@ -426,3 +425,82 @@ async def test_document_only_note_for_database_questions() -> None:
     final = final_of(await collect(service.ask(PRINCIPALS["hr"], "c1", "How many employees?")))
 
     assert any("Live database figures are not available" in n for n in final["notes"])
+
+
+# --- review regressions -----------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("departments", "principal"),
+    [({Department.HR}, "hr"), ({Department.SALES, Department.HR}, "exec")],
+)
+async def test_all_departments_failing_still_produce_an_error_answer(
+    departments: set[Department], principal: str
+) -> None:
+    service, _, _, _ = make_service(StubRouter(departments), StubRetriever(fail=departments))
+
+    final = final_of(await collect(service.ask(PRINCIPALS[principal], "c1", "q")))
+
+    assert final["status"] == "error"
+    assert final["citations"] == []
+    assert final["answer"]
+
+
+async def test_checkpoints_contain_only_registered_types(caplog: pytest.LogCaptureFixture) -> None:
+    service, _, _, _ = make_service(StubRouter({Department.SALES, Department.HR}))
+    principal = PRINCIPALS["exec"]
+
+    await collect(service.ask(principal, "c1", "Compare"))
+    await collect(service.ask(principal, "c1", "And next year?"))
+    await service.conversation(principal, "c1")
+
+    assert "unregistered type" not in caplog.text
+
+
+async def test_revoked_department_answers_are_hidden_and_not_reused() -> None:
+    transcripts: list[str] = []
+
+    def responder(schema: type[BaseModel], messages: list[BaseMessage]) -> BaseModel:
+        if schema is StandaloneQuestion:
+            transcripts.append(str(messages[-1].content))
+        return default_responder(schema, messages)
+
+    service, _, _, _ = make_service(StubRouter({Department.HR}), answer_model=make_model(responder))
+    manager = Principal(subject="u1", roles=frozenset({"hr_manager"}))
+    demoted = Principal(subject="u1", roles=frozenset({"sales_analyst"}))
+    await collect(service.ask(manager, "c1", "Pay bands?"))
+
+    history = await service.conversation(demoted, "c1")
+    await collect(service.ask(demoted, "c1", "And for interns?"))
+
+    assistant_messages = [m for m in history["messages"] if m["role"] == "assistant"]
+    assert assistant_messages[0]["content"].startswith("[Hidden")
+    assert history["last_answer"] is None
+    assert "Answer from the policy" not in transcripts[0]
+    assert "Pay bands?" in transcripts[0]
+
+
+async def test_in_memory_conversations_are_bounded() -> None:
+    saver = BoundedInMemorySaver(max_threads=2)
+    services = AgentServices(
+        router=StubRouter({Department.HR}),
+        retriever=StubRetriever(),
+        rag_model=make_model(default_responder),
+        answer_model=make_model(default_responder),
+        settings=AssistantSettings(),
+    )
+    service = AssistantService(build_graph(checkpointer=saver, store=InMemoryStore()), services)
+    principal = PRINCIPALS["hr"]
+
+    for conversation in ("conv-a", "conv-b", "conv-c"):
+        await collect(service.ask(principal, conversation, "Leave?"))
+
+    assert saver.thread_count == 2
+    assert (await service.conversation(principal, "conv-a"))["messages"] == []
+    assert len((await service.conversation(principal, "conv-c"))["messages"]) == 2
+
+
+def test_blank_clarification_question_is_rejected() -> None:
+    with pytest.raises(ValueError, match="blank"):
+        ClarificationResponse(question="   ")
+    assert ClarificationResponse(question="  leave policy ").question == "leave policy"

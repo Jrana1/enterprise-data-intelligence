@@ -11,8 +11,9 @@ LangGraph features used and why:
 - runtime context (principal + services) injected into nodes, never checkpointed;
 - conditional edges and Command-based routing; the authorization gate is deterministic code;
 - Send fan-out to department agents that are compiled subgraphs, run in parallel;
-- node error handlers so one failing department does not fail the whole answer;
-- retry policies and timeouts on external calls, a node cache for routing decisions;
+- node error handlers that route a failing department to synthesis as a 'failed' result;
+- retry policies and timeouts on external calls (routing decisions are cached by the router,
+  only when Jev answered, so outages are never cached);
 - interrupt() for human-in-the-loop clarification, resumed with Command(resume=...);
 - a checkpointer for multi-turn memory and a store for per-user preferences;
 - custom stream events (progress) and message streaming of the synthesised answer;
@@ -22,19 +23,18 @@ LangGraph features used and why:
 import hashlib
 import logging
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from typing import Any, Literal
 
 from langchain_core.messages import AIMessage, AnyMessage, HumanMessage, SystemMessage
-from langgraph.cache.base import BaseCache
 from langgraph.config import get_stream_writer
 from langgraph.errors import NodeError
 from langgraph.graph import END, START, StateGraph
 from langgraph.graph.state import CompiledStateGraph
 from langgraph.runtime import Runtime
 from langgraph.store.base import BaseStore
-from langgraph.types import CachePolicy, Checkpointer, Command, Send, interrupt
-from pydantic import BaseModel, Field, ValidationError
+from langgraph.types import Checkpointer, Command, Send, interrupt
+from pydantic import BaseModel, Field, ValidationError, field_validator
 
 from app.agents.hr.agent import build_agent as build_hr_agent
 from app.agents.purchasing.agent import build_agent as build_purchasing_agent
@@ -62,7 +62,7 @@ from app.orchestration.state import (
     FinalAnswer,
     RefusalReason,
 )
-from app.security.permissions import Department, Permission
+from app.security.permissions import Department, Permission, Principal
 
 logger = logging.getLogger(__name__)
 
@@ -83,6 +83,7 @@ DEPARTMENT_NAMES: dict[Department, str] = {
 }
 FINAL_ANSWER_TAG = "final_answer"
 PREFERENCES_NAMESPACE = "preferences"
+DEPARTMENTS_KEY = "edi_departments"
 _MARKER = re.compile(r"\[([SHP]\d{1,3})\]")
 _MIN_REMAINING_STEPS = 6
 
@@ -93,11 +94,37 @@ class ClarificationResponse(BaseModel):
     """What the user sends to resume a clarification interrupt."""
 
     departments: list[Department] = Field(default_factory=list, max_length=3)
-    question: str | None = Field(default=None, min_length=1, max_length=2000)
+    question: str | None = Field(default=None, max_length=2000)
+
+    @field_validator("question")
+    @classmethod
+    def _strip_question(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        stripped = value.strip()
+        if not stripped:
+            raise ValueError("question must not be blank")
+        return stripped
 
 
 def user_key(subject: str) -> str:
     return hashlib.sha256(subject.encode()).hexdigest()[:32]
+
+
+def answer_message(text: str, departments: Sequence[Department]) -> AIMessage:
+    """Assistant turn tagged with the departments whose documents it is based on."""
+    return AIMessage(
+        text, additional_kwargs={DEPARTMENTS_KEY: sorted(d.value for d in departments)}
+    )
+
+
+def is_visible(message: AnyMessage, principal: Principal) -> bool:
+    """Earlier answers stay visible only while the user can still read all their departments."""
+    if not isinstance(message, AIMessage):
+        return True
+    tagged = message.additional_kwargs.get(DEPARTMENTS_KEY, [])
+    readable = {d.value for d in principal.departments}
+    return all(value in readable for value in tagged)
 
 
 # --- nodes ------------------------------------------------------------------------------------
@@ -126,7 +153,12 @@ def has_history(state: AssistantState) -> Literal["contextualize", "route"]:
 async def contextualize(state: AssistantState, runtime: Runtime[AgentContext]) -> dict[str, Any]:
     services = runtime.context.services
     turns = services.settings.history_turns * 2
-    history = state["messages"][:-1][-turns:] if turns else []
+    principal = runtime.context.principal
+    # Answers from departments the user can no longer read never flow into new prompts.
+    history = [m for m in state["messages"][:-1] if is_visible(m, principal)]
+    history = history[-turns:] if turns else []
+    if not history:
+        return {"standalone_question": state["standalone_question"]}
     transcript = "\n".join(f"{_role(m)}: {_text(m)[:1500]}" for m in history)
     model = services.answer_model.with_structured_output(StandaloneQuestion)
     raw = await model.ainvoke(
@@ -137,10 +169,6 @@ async def contextualize(state: AssistantState, runtime: Runtime[AgentContext]) -
     )
     result = raw if isinstance(raw, StandaloneQuestion) else StandaloneQuestion.model_validate(raw)
     return {"standalone_question": result.question.strip()}
-
-
-def _routing_cache_key(state: AssistantState) -> str:
-    return f"{state.get('standalone_question', '')}|{state.get('dashboard_department')}"
 
 
 @traced_node("route")
@@ -281,7 +309,7 @@ async def refuse(state: AssistantState) -> dict[str, Any]:
     final = FinalAnswer(
         status=status, answer=text, router_source=routing.router_source if routing else None
     )
-    return {"final": final, "messages": [AIMessage(text)]}
+    return {"final": final, "messages": [answer_message(text, [])]}
 
 
 @traced_node("synthesize")
@@ -314,7 +342,7 @@ async def synthesize(state: AssistantState, runtime: Runtime[AgentContext]) -> d
         notes=_notes(state, results, used, routing),
         router_source=routing.router_source if routing else None,
     )
-    return {"final": final, "messages": [AIMessage(text)]}
+    return {"final": final, "messages": [answer_message(text, [r.department for r in results])]}
 
 
 async def _combine(results: list[DepartmentResult], runtime: Runtime[AgentContext]) -> str:
@@ -362,13 +390,24 @@ def _notes(
     return notes
 
 
-def department_error_handler(department: Department) -> Callable[..., dict[str, Any]]:
-    def handler(state: Any, error: NodeError) -> dict[str, Any]:
+def department_error_handler(
+    department: Department,
+) -> Callable[..., Command[Literal["synthesize"]]]:
+    """Turns a crashed department agent into a 'failed' result and still reaches synthesis.
+
+    The handler runs as its own node, so it must route to synthesize explicitly; otherwise a run
+    where every department fails would end without an answer.
+    """
+
+    def handler(state: Any, error: NodeError) -> Command[Literal["synthesize"]]:
         logger.error(
             "Department agent failed",
             extra={"department": department.value, "error": type(error.error).__name__},
         )
-        return {"department_results": [failed_result(department, type(error.error).__name__)]}
+        return Command(
+            goto="synthesize",
+            update={"department_results": [failed_result(department, type(error.error).__name__)]},
+        )
 
     handler.__name__ = f"{department.value.lower()}_error_handler"
     return handler
@@ -422,8 +461,6 @@ def build_graph(
     *,
     checkpointer: Checkpointer = None,
     store: BaseStore | None = None,
-    cache: BaseCache[Any] | None = None,
-    routing_cache_seconds: int = 300,
 ) -> AssistantGraph:
     builder = StateGraph(
         AssistantState,
@@ -433,12 +470,8 @@ def build_graph(
     )
     builder.add_node("intake", intake)
     builder.add_node("contextualize", contextualize, retry_policy=TRANSIENT_RETRY, timeout=60)
-    builder.add_node(
-        "route",
-        route,
-        timeout=30,
-        cache_policy=CachePolicy(key_func=_routing_cache_key, ttl=routing_cache_seconds),
-    )
+    # No node timeout: the router enforces its own budgets so its fallback policy still applies.
+    builder.add_node("route", route)
     builder.add_node(
         "authorize", authorize, destinations=(*AGENT_NODES.values(), "clarify", "refuse")
     )
@@ -460,6 +493,4 @@ def build_graph(
     builder.add_edge("route", "authorize")
     builder.add_edge("refuse", END)
     builder.add_edge("synthesize", END)
-    return builder.compile(
-        checkpointer=checkpointer, store=store, cache=cache, name="edi_assistant"
-    )
+    return builder.compile(checkpointer=checkpointer, store=store, name="edi_assistant")

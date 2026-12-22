@@ -16,6 +16,12 @@ from app.security.permissions import Department, Permission, Principal
 
 logger = logging.getLogger(__name__)
 
+DEPARTMENT_DOCUMENT_PERMISSIONS: dict[Department, frozenset[Permission]] = {
+    Department.SALES: frozenset({Permission.SALES_READ}),
+    Department.HR: frozenset({Permission.HR_READ, Permission.HR_SENSITIVE_READ}),
+    Department.PURCHASING: frozenset({Permission.PURCHASING_READ}),
+}
+
 
 class RetrievalDeniedError(PermissionError):
     """The caller may not read documents of the requested department."""
@@ -49,14 +55,18 @@ class DepartmentRetriever:
         if department not in principal.departments:
             raise RetrievalDeniedError(f"no read access to {department} documents")
         permissions = principal.permissions & DOCUMENT_PERMISSIONS
+        department_permissions = DEPARTMENT_DOCUMENT_PERMISSIONS[department] & permissions
         vector = await self._embedder.embed_query(query)
         results = await self._search.search(
             query, vector, departments={department}, permissions=permissions, top_k=self._top_k
         )
+        # The permission must also belong to the department, which protects against index
+        # entries written outside the validated ingestion path.
         allowed = [
             r
             for r in results
-            if r.chunk.department is department and r.chunk.required_permission in permissions
+            if r.chunk.department is department
+            and r.chunk.required_permission in department_permissions
         ]
         if len(allowed) != len(results):
             # Should be impossible with the index filter; never let such a chunk through.

@@ -1,3 +1,4 @@
+import asyncio
 import json
 from typing import Any
 
@@ -10,7 +11,12 @@ from app.agents.routing.contracts import (
     RoutingContext,
     RoutingDecision,
 )
-from app.agents.routing.jev import FallbackRouter, JevRouter, RouterUnavailableError
+from app.agents.routing.jev import (
+    CachingRouter,
+    FallbackRouter,
+    JevRouter,
+    RouterUnavailableError,
+)
 from app.config import RouterFallback, RouterModelSettings
 from app.security.permissions import Department
 
@@ -186,3 +192,53 @@ async def test_specialist_llm_fallback_is_used_and_labelled() -> None:
     assert down.router_source == "fallback:mistral/x"
     assert low_confidence.router_source == "fallback:mistral/x"
     assert both_down == unclear
+
+
+async def test_cache_reuses_jev_decisions_but_never_degraded_ones() -> None:
+    jev_router = _StubRouter(_decision("jev:1"))
+    cached = CachingRouter(jev_router, ttl_seconds=60, max_entries=10)
+    await cached.route("q")
+    await cached.route("q")
+    await cached.route("q", RoutingContext(dashboard_department=Department.HR))
+    assert jev_router.calls == 2
+
+    degraded = _StubRouter(_decision("fail_closed"))
+    cached_degraded = CachingRouter(degraded, ttl_seconds=60, max_entries=10)
+    await cached_degraded.route("q")
+    await cached_degraded.route("q")
+    assert degraded.calls == 2
+
+
+async def test_cache_is_bounded_and_expires(monkeypatch: pytest.MonkeyPatch) -> None:
+    clock = [1000.0]
+    monkeypatch.setattr("app.agents.routing.jev.time.monotonic", lambda: clock[0])
+    inner = _StubRouter(_decision("jev:1"))
+    cached = CachingRouter(inner, ttl_seconds=60, max_entries=2)
+
+    for question in ("a", "b", "c"):
+        await cached.route(question)
+    await cached.route("a")  # evicted by size
+    clock[0] += 61
+    await cached.route("c")  # expired
+
+    assert inner.calls == 5
+
+
+class _SlowRouter:
+    async def route(self, question: str, context: RoutingContext | None = None) -> RoutingDecision:
+        await asyncio.Event().wait()  # never set; asyncio.sleep is patched in this module
+        raise AssertionError("unreachable")
+
+
+async def test_slow_primary_router_falls_back_within_budget() -> None:
+    fallback = _StubRouter(_decision("fallback:mistral/x"))
+
+    via_fallback = await FallbackRouter(
+        _SlowRouter(), RouterFallback.SPECIALIST_LLM, fallback, primary_timeout=0.01
+    ).route("q")
+    closed = await FallbackRouter(
+        _SlowRouter(), RouterFallback.FAIL_CLOSED, primary_timeout=0.01
+    ).route("q")
+
+    assert via_fallback.router_source == "fallback:mistral/x"
+    assert closed.router_source == "fail_closed"

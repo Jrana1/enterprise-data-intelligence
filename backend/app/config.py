@@ -189,6 +189,14 @@ class AssistantSettings(BaseModel):
     # Conversation turns kept in the prompt context.
     history_turns: int = Field(default=6, ge=0, le=50)
     recursion_limit: int = Field(default=40, ge=10, le=200)
+    # Successful Jev routing decisions reused for identical questions; 0 disables the cache.
+    routing_cache_seconds: int = Field(default=300, ge=0, le=86_400)
+    routing_cache_size: int = Field(default=1000, ge=1, le=100_000)
+    # Abuse and cost limits per user (subject), enforced by the API.
+    requests_per_minute: int = Field(default=20, ge=1, le=1000)
+    max_concurrent_requests: int = Field(default=2, ge=1, le=20)
+    # In-memory checkpointer only: least recently used conversations beyond this are dropped.
+    memory_max_conversations: int = Field(default=500, ge=1, le=100_000)
 
 
 class Settings(BaseSettings):
