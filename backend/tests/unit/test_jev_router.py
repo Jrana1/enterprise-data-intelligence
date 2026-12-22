@@ -4,7 +4,6 @@ from typing import Any
 import httpx
 import pytest
 
-from app.agents.routing import jev
 from app.agents.routing.contracts import (
     Capability,
     DepartmentRoute,
@@ -55,7 +54,7 @@ def _no_backoff(monkeypatch: pytest.MonkeyPatch) -> None:
     async def _sleep(_: float) -> None:
         return None
 
-    monkeypatch.setattr(jev.asyncio, "sleep", _sleep)
+    monkeypatch.setattr("app.agents.routing.jev.asyncio.sleep", _sleep)
 
 
 async def test_jev_request_shape_and_single_department_decision() -> None:
