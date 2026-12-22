@@ -16,8 +16,11 @@ flowchart LR
   orch --> sqlx[SQL execution service]
   orch --> rag[RAG retrieval service]
   sqlx -->|read-only login| mssql[(SQL Server - AdventureWorks)]
-  rag --> pg[(PostgreSQL + pgvector)]
-  rag -->|embeddings| emb[[Embedding model]]
+  rag -->|hybrid search + ACL pre-filter| search[(Azure AI Search)]
+  rag -->|embeddings| emb[[Mistral embeddings]]
+  orch -->|checkpoints, store| pg[(PostgreSQL)]
+  ingest[Ingestion CLI] -->|layout extraction| di[[Azure Document Intelligence]]
+  ingest --> search
   api --> dash[Dashboard KPI service]
   dash --> mssql
   api -. OTLP .-> otel[(Jaeger / OTel collector)]
@@ -29,10 +32,10 @@ flowchart LR
 |---|---|---|
 | API | `app/api` | HTTP, auth dependencies, request IDs, security headers, error envelope |
 | Security | `app/security` | OIDC token verification, `Principal`, policy-as-code RBAC |
-| Orchestration *(Phase 3-4)* | `app/orchestration` | LangGraph graph, typed state, authz gate |
-| Agents | `app/agents/{routing,sales,hr,purchasing,shared}` | Router (Jev) and per-department SQL / RAG / Analytics agents |
+| Orchestration | `app/orchestration` | LangGraph graph, typed state, authz gate, assistant service ([agentic-rag.md](agentic-rag.md)) |
+| Agents | `app/agents/{routing,sales,hr,purchasing,shared}` | Router (Jev) ✅, per-department RAG agents ✅; SQL / Analytics agents *(Phase 3)* |
 | Text-to-SQL *(Phase 3)* | `app/text_to_sql` | Schema metadata, SQLGlot validation, central read-only executor |
-| RAG *(Phase 5-6)* | `app/rag/{ingestion,retrieval,embeddings,vector_store}` | Document pipeline and ACL-filtered retrieval |
+| RAG | `app/rag/{ingestion,retrieval,embeddings,vector_store}` | Document Intelligence extraction, chunking, Azure AI Search with ACL pre-filter |
 | Dashboards *(Phase 2, 7)* | `app/dashboards`, `app/analytics` | KPI definitions and queries |
 | Models *(Phase 3-4)* | `app/models` | Provider-independent model factories per role |
 | Data access *(Phase 2)* | `app/database` | Engines, per-department least-privilege connections |
@@ -76,5 +79,7 @@ React 19 + TypeScript (strict), Vite, Tailwind v4, React Router, React Query, Re
 - [ADR 0002](adr/0002-jev-router-with-explicit-fallback.md) – Jev as routing model, explicit fallback
 - [ADR 0003](adr/0003-authorization-in-code-not-llm.md) – Authorization enforced in code at every boundary
 - [ADR 0004](adr/0004-keycloak-for-local-oidc.md) – Keycloak for local OIDC, Entra ID for Azure
+- [ADR 0005](adr/0005-azure-ai-search-and-document-intelligence.md) – Azure AI Search and Document Intelligence for document RAG
+- [ADR 0006](adr/0006-langgraph-agentic-rag-orchestration.md) – LangGraph orchestrator with department RAG subgraphs
 
-See also [security.md](security.md) and [model-integration.md](model-integration.md).
+See also [security.md](security.md), [model-integration.md](model-integration.md) and [agentic-rag.md](agentic-rag.md).

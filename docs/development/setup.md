@@ -55,6 +55,38 @@ py -3.12 -m venv .venv
 
 The backend reads `.env` from its working directory; copy or link the root `.env` into `backend/` when running outside Docker.
 
+## 3b. Agentic RAG assistant
+
+Needs Azure AI Search, Azure AI Document Intelligence (for PDF/Office files), a Mistral API key
+and, for routing, a TypeSafe (Jev) key. See [agentic-rag.md](../architecture/agentic-rag.md).
+
+1. Provision the Azure services (`infra/terraform/ai.tf`, see [deployment](../deployment/README.md))
+   and read the values:
+   ```powershell
+   cd infra\terraform
+   terraform output search_endpoint
+   terraform output -raw search_admin_key
+   terraform output document_intelligence_endpoint
+   terraform output -raw document_intelligence_key
+   ```
+2. In `backend/.env` set `EDI_SEARCH__ENDPOINT`, `EDI_SEARCH__API_KEY` (admin key, needed for
+   ingestion), `EDI_DOCUMENT_INTELLIGENCE__ENDPOINT`/`__API_KEY`, the Mistral key in
+   `EDI_RAG_MODEL__API_KEY`, `EDI_ANSWER_MODEL__API_KEY` and `EDI_EMBEDDING_MODEL__API_KEY`, and
+   `EDI_ROUTER_MODEL__API_KEY` for Jev. Without a Jev key the router fails closed (every question
+   asks for clarification) unless `EDI_ROUTER_MODEL__FALLBACK=specialist_llm`.
+3. Optional persistent conversations: `docker compose up -d postgres`, then set
+   `EDI_DATABASE__POSTGRES_DSN=postgresql+psycopg://edi:<password>@localhost:5432/edi` and
+   `EDI_ASSISTANT__CHECKPOINTER=postgres` (tables are created on startup).
+4. Download and ingest documents (from `backend/`):
+   ```powershell
+   .\.venv\Scripts\python.exe ..\knowledge_base\scripts\download_public_corpus.py --sec-contact you@example.com
+   .\.venv\Scripts\python.exe -m app.rag.ingestion.convert_html_corpus ..\knowledge_base\public_corpus\downloads
+   .\.venv\Scripts\python.exe -m app.rag.ingestion.ingest_corpus ..\knowledge_base\public_corpus\downloads --dry-run
+   .\.venv\Scripts\python.exe -m app.rag.ingestion.ingest_corpus ..\knowledge_base\public_corpus\downloads
+   ```
+5. Start the backend (section 3). The log line `Assistant ready` confirms the configuration;
+   `Assistant disabled: <reason>` names what is missing, and the endpoints answer 503.
+
 ## 4. Frontend without Docker
 
 ```powershell

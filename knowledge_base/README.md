@@ -45,3 +45,18 @@ python knowledge_base\scripts\download_public_corpus.py --include-large --cuad-l
   .\.venv\Scripts\python.exe -m app.rag.ingestion.convert_html_corpus ..\knowledge_base\public_corpus\downloads
   ```
 
+## Ingesting into the assistant's index
+
+Any corpus with the same layout (`<department>/<file>` + `metadata/<document_id>.json`) can be
+ingested into Azure AI Search. PDFs and Office files go through Azure AI Document Intelligence;
+Markdown is read locally. See [docs/architecture/agentic-rag.md](../docs/architecture/agentic-rag.md).
+
+```powershell
+# from backend/: check extraction and chunking without embedding or writing the index
+.\.venv\Scripts\python.exe -m app.rag.ingestion.ingest_corpus ..\knowledge_base\public_corpus\downloads --dry-run
+# index everything (or --departments HR, --only <document_id>, --recreate-index)
+.\.venv\Scripts\python.exe -m app.rag.ingestion.ingest_corpus ..\knowledge_base\public_corpus\downloads
+```
+
+`required_permission` must belong to the document's department (`sales:read`, `hr:read` or
+`hr:sensitive:read`, `purchasing:read`); other values are rejected.
