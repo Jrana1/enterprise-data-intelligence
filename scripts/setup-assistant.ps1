@@ -62,12 +62,16 @@ function Set-EnvValues {
 function Invoke-Checked {
     param([string]$Description, [scriptblock]$Command)
     Write-Host "==> $Description" -ForegroundColor Cyan
+    # Native tools write warnings/logs to stderr; Windows PowerShell 5.1 turns those into errors
+    # under 'Stop'. Success is decided by the exit code only.
+    $ErrorActionPreference = 'Continue'
     & $Command
     if ($LASTEXITCODE -ne 0) { throw "$Description failed (exit code $LASTEXITCODE)" }
 }
 
 function Get-TerraformOutput {
     param([string]$Name)
+    $ErrorActionPreference = 'Continue'
     $value = & terraform "-chdir=$TerraformDir" output -raw $Name 2>$null
     if ($LASTEXITCODE -ne 0 -or -not $value) {
         throw "Terraform output '$Name' is missing; run without -SkipApply first."
@@ -82,7 +86,9 @@ function Invoke-Main {
         }
     }
     if (-not (Test-Path $Python)) { throw "backend\.venv not found; see docs\development\setup.md section 3" }
+    $ErrorActionPreference = 'Continue'
     $account = az account show --query "{name:name, id:id}" -o json 2>$null | ConvertFrom-Json
+    $ErrorActionPreference = 'Stop'
     if (-not $account) { throw "Not signed in to Azure; run: az login" }
     Write-Host "Azure subscription: $($account.name)"
     $env:ARM_SUBSCRIPTION_ID = $account.id
@@ -136,7 +142,9 @@ function Invoke-Main {
     try {
         $env:PYTHONIOENCODING = 'utf-8'
         if ($AllDocuments) {
+            $ErrorActionPreference = 'Continue'
             & $Python -c 'import docling' 2>$null
+            $ErrorActionPreference = 'Stop'
             if ($LASTEXITCODE -ne 0) {
                 throw 'Docling missing; in backend\ run: .\.venv\Scripts\python.exe -m pip install -e ".[dev,ingestion]"'
             }

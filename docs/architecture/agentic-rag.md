@@ -163,14 +163,14 @@ belong to the department is rejected.
 
 ### Extraction (`RoutingExtractor`)
 
-| File | Document Intelligence page-limited (F0: `MAX_PAGES=2`, `MAX_REQUEST_BYTES=4194304`) | DI without limits (S0) | DI not configured |
+| File | Document Intelligence page-limited (`MAX_PAGES=2`, `MAX_REQUEST_BYTES=4194304`; dev) | DI without limits (S0) | DI not configured |
 |---|---|---|---|
 | Markdown / text | local | local | local |
 | PDF ≤ 2 pages | DI | DI | Docling |
 | PDF > 2 pages | pages 1–2 as a new small PDF → DI; pages 3+ → Docling; Markdown joined | DI | Docling |
 | PDF whose first pages exceed 4 MB | Docling | Docling if > limit | Docling |
 | Images | DI (≤ 4 MB) | DI | Docling |
-| DOCX / PPTX / XLSX / HTML | Docling (F0 would truncate them) | DI | Docling |
+| DOCX / PPTX / XLSX / HTML | Docling (a page limit would truncate them) | DI | Docling |
 
 The extractor actually used is recorded per document (e.g.
 `document-intelligence:prebuilt-layout[1-2]+docling[3-]`). Docling runs locally (optional install
@@ -187,7 +187,7 @@ two chunks.
 | `EDI_RAG_MODEL__*`, `EDI_ANSWER_MODEL__*` | Mistral chat models for agents and synthesis |
 | `EDI_EMBEDDING_MODEL__*` | `mistral` / `mistral-embed` / `DIMENSIONS=1024` |
 | `EDI_SEARCH__ENDPOINT`, `__API_KEY`, `__INDEX_NAME`, `__TOP_K`, `__VECTOR_K`, `__SEMANTIC_CONFIGURATION` | Azure AI Search; no key = Entra ID (`DefaultAzureCredential`) |
-| `EDI_DOCUMENT_INTELLIGENCE__ENDPOINT`, `__API_KEY`, `__MODEL_ID`, `__MAX_PAGES`, `__MAX_REQUEST_BYTES` | Ingestion only; page/size limits for the F0 tier |
+| `EDI_DOCUMENT_INTELLIGENCE__ENDPOINT`, `__API_KEY`, `__MODEL_ID`, `__MAX_PAGES`, `__MAX_REQUEST_BYTES` | Ingestion only; page/size limits for the 2-page split |
 | `EDI_INGESTION__DOCLING_OCR`, `__DOCLING_TIMEOUT_SECONDS` | Docling OCR for scanned pages; per-document time limit |
 | `EDI_INGESTION__CHUNK_MAX_CHARS`, `__CHUNK_OVERLAP_CHARS`, `__MAX_FILE_BYTES`, `__EMBEDDING_BATCH_SIZE` | Chunking and batching |
 | `EDI_ASSISTANT__CHECKPOINTER` (`memory` / `postgres`), `__DEPARTMENT_THRESHOLD`, `__MAX_RETRIEVAL_ATTEMPTS`, `__HISTORY_TURNS`, `__MAX_QUESTION_CHARS`, `__RECURSION_LIMIT` | Orchestrator behaviour; `postgres` requires `EDI_DATABASE__POSTGRES_DSN` |

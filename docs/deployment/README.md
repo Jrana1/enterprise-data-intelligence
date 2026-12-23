@@ -41,8 +41,10 @@ without a database and the dashboards answer 503. The SQL admin password is gene
 (`terraform output -raw sql_admin_password`) and is only used for imports and user management.
 The assistant uses Azure AI Search (`srch-edi-dev-<suffix>`, `search_sku`: `basic` in
 `env/dev.tfvars`, semantic configuration `edi-semantic`) and Azure AI Document Intelligence
-(`di-edi-dev-<suffix>`, `document_intelligence_sku`: `F0` in dev, first two pages per document;
-ingestion sends the remaining pages to Docling) from `ai.tf`; `search_location` /
+(`di-edi-dev-<suffix>`, `document_intelligence_sku`: `S0` in `switzerlandnorth` in dev; Azure
+for Students rejects F0 with `SpecialFeatureOrQuotaIdRequired`, and among the allowed regions
+Document Intelligence is only offered in `switzerlandnorth`/`norwayeast`; ingestion still sends
+only pages 1–2 per document and Docling the rest) from `ai.tf`; `search_location` /
 `document_intelligence_location` default to `location` and must be allowed by the subscription
 policy. Changing `search_sku` replaces the search service (the index must be re-ingested).
 The backend reaches Search with its managed identity (`AZURE_CLIENT_ID`), which only has *Search

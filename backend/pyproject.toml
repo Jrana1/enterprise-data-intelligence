@@ -32,6 +32,8 @@ dependencies = [
   "azure-search-documents>=12.1",
   "azure-ai-documentintelligence>=1.0.2",
   "azure-identity>=1.27",
+  # Async HTTP transport required by the azure.*.aio clients (Search, Document Intelligence).
+  "aiohttp>=3.10",
   "pypdf>=6.0",
 ]
 
