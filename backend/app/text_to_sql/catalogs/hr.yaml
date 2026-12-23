@@ -1,0 +1,151 @@
+# Human Resources department catalog for Text-to-SQL.
+# Columns marked `permission: hr:sensitive:read` (and the pay history table) are only available
+# to callers with that permission; national ID numbers, contact data and job candidates are never
+# available. See docs/architecture/security.md (SQL data-access matrix).
+department: HR
+description: >-
+  Employees, job titles, hire dates, departments and department history, shifts, leave balances,
+  and (sensitive) pay rates and personal attributes.
+
+tables:
+  HumanResources.Employee:
+    description: One row per employee (290 employees).
+    columns:
+      BusinessEntityID: {type: int, description: 'Primary key (employee id).'}
+      JobTitle: {type: nvarchar, description: 'Job title.'}
+      OrganizationLevel: {type: smallint, description: 'Depth in the org chart (0 = CEO).'}
+      HireDate: {type: date, description: 'Hire date.'}
+      SalariedFlag: {type: bit, description: '1 = salaried (exempt), 0 = hourly.'}
+      VacationHours: {type: smallint, description: 'Available vacation hours.'}
+      SickLeaveHours: {type: smallint, description: 'Available sick leave hours.'}
+      CurrentFlag: {type: bit, description: '1 = currently employed.'}
+      BirthDate: {type: date, description: 'Date of birth.', permission: 'hr:sensitive:read'}
+      MaritalStatus: {type: nchar, description: 'M = married, S = single.', permission: 'hr:sensitive:read'}
+      Gender: {type: nchar, description: 'M = male, F = female.', permission: 'hr:sensitive:read'}
+      LoginID: {type: nvarchar, description: 'Network login.', permission: 'hr:sensitive:read'}
+  HumanResources.Department:
+    description: Departments (16), grouped into department groups.
+    columns:
+      DepartmentID: {type: smallint, description: 'Primary key.'}
+      Name: {type: nvarchar, description: 'Department name, e.g. Engineering, Sales.'}
+      GroupName: {type: nvarchar, description: 'Department group, e.g. Research and Development.'}
+  HumanResources.EmployeeDepartmentHistory:
+    description: Department and shift assignments over time; EndDate IS NULL = current assignment.
+    columns:
+      BusinessEntityID: {type: int, description: 'Employee.'}
+      DepartmentID: {type: smallint, description: 'Department.'}
+      ShiftID: {type: tinyint, description: 'Shift.'}
+      StartDate: {type: date, description: 'Assignment start.'}
+      EndDate: {type: date, description: 'Assignment end (NULL = current).'}
+  HumanResources.Shift:
+    description: Work shifts (Day, Evening, Night).
+    columns:
+      ShiftID: {type: tinyint, description: 'Primary key.'}
+      Name: {type: nvarchar, description: 'Shift name.'}
+      StartTime: {type: time, description: 'Shift start time.'}
+      EndTime: {type: time, description: 'Shift end time.'}
+  HumanResources.EmployeePayHistory:
+    description: Pay rate changes; the latest RateChangeDate per employee is the current rate.
+    permission: 'hr:sensitive:read'
+    columns:
+      BusinessEntityID: {type: int, description: 'Employee.'}
+      RateChangeDate: {type: datetime, description: 'Date the rate took effect.'}
+      Rate: {type: money, description: 'Hourly pay rate in USD.'}
+      PayFrequency: {type: tinyint, description: '1 = paid monthly, 2 = paid biweekly.'}
+  HumanResources.vEmployeeDepartment:
+    description: Current department of each employee with employee names (no contact data).
+    columns:
+      BusinessEntityID: {type: int, description: 'Employee.'}
+      FirstName: {type: nvarchar, description: 'First name.', permission: 'hr:sensitive:read'}
+      LastName: {type: nvarchar, description: 'Last name.', permission: 'hr:sensitive:read'}
+      JobTitle: {type: nvarchar, description: 'Job title.'}
+      Department: {type: nvarchar, description: 'Current department name.'}
+      GroupName: {type: nvarchar, description: 'Department group.'}
+      StartDate: {type: date, description: 'Start date in the current department.'}
+
+relationships:
+  - HumanResources.EmployeeDepartmentHistory.BusinessEntityID = HumanResources.Employee.BusinessEntityID
+  - HumanResources.EmployeeDepartmentHistory.DepartmentID = HumanResources.Department.DepartmentID
+  - HumanResources.EmployeeDepartmentHistory.ShiftID = HumanResources.Shift.ShiftID
+  - HumanResources.EmployeePayHistory.BusinessEntityID = HumanResources.Employee.BusinessEntityID
+  - HumanResources.vEmployeeDepartment.BusinessEntityID = HumanResources.Employee.BusinessEntityID
+
+glossary:
+  headcount: >-
+    Current employees (Employee.CurrentFlag = 1) assigned to their current department
+    (EmployeeDepartmentHistory.EndDate IS NULL), same as the HR dashboard.
+  current department: the EmployeeDepartmentHistory row with EndDate IS NULL.
+  current pay rate: the Rate of the employee's latest EmployeePayHistory.RateChangeDate.
+  tenure: years between HireDate and the HR reference date 2014-06-30.
+  salaried share: share of current employees with SalariedFlag = 1.
+
+documentation:
+  - >-
+    HR data ends in 2013 (latest hire 2013-05-30, latest department change 2013-11-14, latest pay
+    change 2013-07-14). Interpret relative periods against 2014-06-30, the reference date of the
+    HR dashboard, and say which dates were used.
+  - >-
+    Pay rates are hourly rates. Never report pay for groups of fewer than 5 employees; aggregate
+    to a larger group instead (HAVING COUNT(*) >= 5).
+  - National ID numbers, e-mail addresses, phone numbers, addresses and job candidates are never
+    available.
+
+examples:
+  - question: How many current employees does each department have?
+    sql: |-
+      SELECT dpt.Name AS department, COUNT(*) AS employees
+      FROM HumanResources.EmployeeDepartmentHistory AS edh
+      JOIN HumanResources.Employee AS e ON e.BusinessEntityID = edh.BusinessEntityID
+      JOIN HumanResources.Department AS dpt ON dpt.DepartmentID = edh.DepartmentID
+      WHERE edh.EndDate IS NULL AND e.CurrentFlag = 1
+      GROUP BY dpt.Name
+      ORDER BY employees DESC
+  - question: How many employees were hired per year?
+    sql: |-
+      SELECT YEAR(e.HireDate) AS hire_year, COUNT(*) AS hires
+      FROM HumanResources.Employee AS e
+      GROUP BY YEAR(e.HireDate)
+      ORDER BY hire_year
+  - question: What share of current employees is salaried?
+    sql: |-
+      SELECT CAST(AVG(CAST(e.SalariedFlag AS decimal(5, 2))) AS decimal(5, 2)) AS salaried_share,
+             COUNT(*) AS employees
+      FROM HumanResources.Employee AS e
+      WHERE e.CurrentFlag = 1
+  - question: Average vacation and sick leave hours by department group
+    sql: |-
+      SELECT dpt.GroupName AS department_group, COUNT(*) AS employees,
+             AVG(CAST(e.VacationHours AS decimal(8, 2))) AS avg_vacation_hours,
+             AVG(CAST(e.SickLeaveHours AS decimal(8, 2))) AS avg_sick_leave_hours
+      FROM HumanResources.EmployeeDepartmentHistory AS edh
+      JOIN HumanResources.Employee AS e ON e.BusinessEntityID = edh.BusinessEntityID
+      JOIN HumanResources.Department AS dpt ON dpt.DepartmentID = edh.DepartmentID
+      WHERE edh.EndDate IS NULL AND e.CurrentFlag = 1
+      GROUP BY dpt.GroupName
+      ORDER BY employees DESC
+  - question: How many current employees work in each shift?
+    sql: |-
+      SELECT s.Name AS shift, COUNT(*) AS employees
+      FROM HumanResources.EmployeeDepartmentHistory AS edh
+      JOIN HumanResources.Shift AS s ON s.ShiftID = edh.ShiftID
+      JOIN HumanResources.Employee AS e ON e.BusinessEntityID = edh.BusinessEntityID
+      WHERE edh.EndDate IS NULL AND e.CurrentFlag = 1
+      GROUP BY s.Name
+      ORDER BY employees DESC
+  - question: What is the average current hourly pay rate per department group?
+    sql: |-
+      WITH current_rate AS (
+        SELECT ph.BusinessEntityID, ph.Rate,
+               ROW_NUMBER() OVER (PARTITION BY ph.BusinessEntityID ORDER BY ph.RateChangeDate DESC) AS rn
+        FROM HumanResources.EmployeePayHistory AS ph
+      )
+      SELECT dpt.GroupName AS department_group, COUNT(*) AS employees,
+             CAST(AVG(cr.Rate) AS decimal(10, 2)) AS avg_hourly_rate
+      FROM current_rate AS cr
+      JOIN HumanResources.EmployeeDepartmentHistory AS edh
+        ON edh.BusinessEntityID = cr.BusinessEntityID AND edh.EndDate IS NULL
+      JOIN HumanResources.Department AS dpt ON dpt.DepartmentID = edh.DepartmentID
+      WHERE cr.rn = 1
+      GROUP BY dpt.GroupName
+      HAVING COUNT(*) >= 5
+      ORDER BY avg_hourly_rate DESC

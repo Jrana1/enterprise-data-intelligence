@@ -1,0 +1,256 @@
+# Sales department catalog for Text-to-SQL (schema retrieval + agent memory training data).
+# Only the tables and columns listed here may appear in generated SQL (allowlist); columns that are
+# not listed (credit cards, addresses, contact data, compensation) are never available.
+# See docs/architecture/security.md (SQL data-access matrix) and docs/architecture/text-to-sql.md.
+department: SALES
+description: >-
+  Sales orders, order lines, customers, stores, sales territories, sales people and quotas,
+  special offers (discounts), sales reasons, currencies, and the product catalog.
+
+tables:
+  Sales.SalesOrderHeader:
+    description: One row per sales order (all orders are shipped, Status = 5).
+    columns:
+      SalesOrderID: {type: int, description: 'Primary key.'}
+      OrderDate: {type: datetime, description: 'Date the order was placed; use for time periods.'}
+      DueDate: {type: datetime, description: 'Date the order is due to the customer.'}
+      ShipDate: {type: datetime, description: 'Date the order was shipped.'}
+      OnlineOrderFlag: {type: bit, description: '1 = placed online by an individual customer, 0 = placed by a sales person for a store (reseller).'}
+      SalesOrderNumber: {type: nvarchar, description: 'Order number shown to customers, e.g. SO43659.'}
+      PurchaseOrderNumber: {type: nvarchar, description: 'Customer purchase order reference (reseller orders).'}
+      CustomerID: {type: int, description: 'Customer; joins Sales.Customer.CustomerID.'}
+      SalesPersonID: {type: int, description: 'Sales person (NULL for online orders); joins Sales.SalesPerson.BusinessEntityID.'}
+      TerritoryID: {type: int, description: 'Sales territory; joins Sales.SalesTerritory.TerritoryID.'}
+      ShipMethodID: {type: int, description: 'Shipping method id.'}
+      CurrencyRateID: {type: int, description: 'Exchange rate used (NULL = USD); joins Sales.CurrencyRate.'}
+      SubTotal: {type: money, description: 'Sum of the order''s line totals in USD (before tax and freight).'}
+      TaxAmt: {type: money, description: 'Tax amount in USD.'}
+      Freight: {type: money, description: 'Shipping cost in USD.'}
+      TotalDue: {type: money, description: 'SubTotal + TaxAmt + Freight in USD.'}
+  Sales.SalesOrderDetail:
+    description: One row per order line (product sold on an order).
+    columns:
+      SalesOrderID: {type: int, description: 'Order; joins Sales.SalesOrderHeader.SalesOrderID.'}
+      SalesOrderDetailID: {type: int, description: 'Line id.'}
+      OrderQty: {type: smallint, description: 'Quantity ordered (units).'}
+      ProductID: {type: int, description: 'Product; joins Production.Product.ProductID.'}
+      SpecialOfferID: {type: int, description: 'Discount applied; joins Sales.SpecialOffer.SpecialOfferID (1 = no discount).'}
+      UnitPrice: {type: money, description: 'Selling price per unit in USD.'}
+      UnitPriceDiscount: {type: money, description: 'Discount as a fraction of the unit price (0.1 = 10 %).'}
+      LineTotal: {type: numeric, description: 'Line revenue in USD = UnitPrice x (1 - UnitPriceDiscount) x OrderQty.'}
+  Sales.Customer:
+    description: Customers; individual (online) customers or stores (resellers).
+    columns:
+      CustomerID: {type: int, description: 'Primary key.'}
+      StoreID: {type: int, description: 'Store for reseller customers (NULL for individuals); joins Sales.Store.BusinessEntityID.'}
+      TerritoryID: {type: int, description: 'Territory of the customer.'}
+      AccountNumber: {type: varchar, description: 'Customer account number, e.g. AW00000001.'}
+  Sales.Store:
+    description: Reseller stores (bike shops) that buy through sales people.
+    columns:
+      BusinessEntityID: {type: int, description: 'Primary key; equals Sales.Customer.StoreID.'}
+      Name: {type: nvarchar, description: 'Store name.'}
+      SalesPersonID: {type: int, description: 'Sales person responsible for the store.'}
+  Sales.SalesTerritory:
+    description: Sales territories (regions).
+    columns:
+      TerritoryID: {type: int, description: 'Primary key.'}
+      Name: {type: nvarchar, description: 'Territory name, e.g. Northwest, Canada, France.'}
+      CountryRegionCode: {type: nvarchar, description: 'Country code, e.g. US, CA, FR.'}
+      Group: {type: nvarchar, description: 'Region group: North America, Europe or Pacific. Reserved word: write [Group].'}
+      SalesYTD: {type: money, description: 'Stored year-to-date sales snapshot (prefer computing from orders).'}
+      SalesLastYear: {type: money, description: 'Stored last-year sales snapshot.'}
+      CostYTD: {type: money, description: 'Stored year-to-date cost snapshot.'}
+      CostLastYear: {type: money, description: 'Stored last-year cost snapshot.'}
+  Sales.SalesPerson:
+    description: Sales people with territory and quota (compensation columns are not available).
+    columns:
+      BusinessEntityID: {type: int, description: 'Primary key; equals Sales.SalesOrderHeader.SalesPersonID.'}
+      TerritoryID: {type: int, description: 'Assigned territory (NULL = none).'}
+      SalesQuota: {type: money, description: 'Current sales quota in USD.'}
+      SalesYTD: {type: money, description: 'Stored year-to-date sales snapshot.'}
+      SalesLastYear: {type: money, description: 'Stored last-year sales snapshot.'}
+  Sales.SalesPersonQuotaHistory:
+    description: Quarterly sales quota per sales person.
+    columns:
+      BusinessEntityID: {type: int, description: 'Sales person.'}
+      QuotaDate: {type: datetime, description: 'Start date of the quota period.'}
+      SalesQuota: {type: money, description: 'Quota in USD.'}
+  Sales.vSalesPersonSalesByFiscalYears:
+    description: Curated view with sales person names (no contact data).
+    columns:
+      SalesPersonID: {type: int, description: 'Sales person; equals Sales.SalesPerson.BusinessEntityID.'}
+      FullName: {type: nvarchar, description: 'Sales person''s full name.'}
+      JobTitle: {type: nvarchar, description: 'Job title.'}
+      SalesTerritory: {type: nvarchar, description: 'Territory name.'}
+  Sales.SpecialOffer:
+    description: Discounts and promotions.
+    columns:
+      SpecialOfferID: {type: int, description: 'Primary key (1 = No Discount).'}
+      Description: {type: nvarchar, description: 'Offer name.'}
+      DiscountPct: {type: smallmoney, description: 'Discount as a fraction (0.15 = 15 %).'}
+      Type: {type: nvarchar, description: 'Offer type, e.g. Volume Discount, Seasonal Discount.'}
+      Category: {type: nvarchar, description: 'Reseller, Customer or No Discount.'}
+      StartDate: {type: datetime, description: 'Offer start.'}
+      EndDate: {type: datetime, description: 'Offer end.'}
+      MinQty: {type: int, description: 'Minimum quantity.'}
+      MaxQty: {type: int, description: 'Maximum quantity (NULL = none).'}
+  Sales.SpecialOfferProduct:
+    description: Products eligible for a special offer.
+    columns:
+      SpecialOfferID: {type: int, description: 'Offer.'}
+      ProductID: {type: int, description: 'Product.'}
+  Sales.SalesReason:
+    description: Reasons customers gave for buying.
+    columns:
+      SalesReasonID: {type: int, description: 'Primary key.'}
+      Name: {type: nvarchar, description: 'Reason, e.g. Price, Quality, Promotion.'}
+      ReasonType: {type: nvarchar, description: 'Marketing, Promotion or Other.'}
+  Sales.SalesOrderHeaderSalesReason:
+    description: Sales reasons per online order (many-to-many).
+    columns:
+      SalesOrderID: {type: int, description: 'Order.'}
+      SalesReasonID: {type: int, description: 'Reason.'}
+  Sales.Currency:
+    description: Currencies.
+    columns:
+      CurrencyCode: {type: nchar, description: 'ISO code, e.g. EUR.'}
+      Name: {type: nvarchar, description: 'Currency name.'}
+  Sales.CurrencyRate:
+    description: Daily exchange rates from USD.
+    columns:
+      CurrencyRateID: {type: int, description: 'Primary key.'}
+      CurrencyRateDate: {type: datetime, description: 'Rate date.'}
+      FromCurrencyCode: {type: nchar, description: 'Always USD.'}
+      ToCurrencyCode: {type: nchar, description: 'Target currency.'}
+      AverageRate: {type: money, description: 'Average rate of the day.'}
+      EndOfDayRate: {type: money, description: 'Closing rate.'}
+  Production.Product:
+    description: Products (bikes, components, clothing, accessories).
+    columns:
+      ProductID: {type: int, description: 'Primary key.'}
+      Name: {type: nvarchar, description: 'Product name.'}
+      ProductNumber: {type: nvarchar, description: 'Product number (SKU).'}
+      Color: {type: nvarchar, description: 'Color.'}
+      ListPrice: {type: money, description: 'Current list price in USD.'}
+      StandardCost: {type: money, description: 'Current standard cost in USD.'}
+      Size: {type: nvarchar, description: 'Size.'}
+      ProductLine: {type: nchar, description: 'R = Road, M = Mountain, T = Touring, S = Standard.'}
+      Class: {type: nchar, description: 'H = High, M = Medium, L = Low.'}
+      ProductSubcategoryID: {type: int, description: 'Subcategory; joins Production.ProductSubcategory.'}
+      SellStartDate: {type: datetime, description: 'First sale date.'}
+      SellEndDate: {type: datetime, description: 'Last sale date (NULL = still sold).'}
+  Production.ProductSubcategory:
+    description: Product subcategories, e.g. Road Bikes, Helmets.
+    columns:
+      ProductSubcategoryID: {type: int, description: 'Primary key.'}
+      ProductCategoryID: {type: int, description: 'Category; joins Production.ProductCategory.'}
+      Name: {type: nvarchar, description: 'Subcategory name.'}
+  Production.ProductCategory:
+    description: 'Product categories: Bikes, Components, Clothing, Accessories.'
+    columns:
+      ProductCategoryID: {type: int, description: 'Primary key.'}
+      Name: {type: nvarchar, description: 'Category name.'}
+
+relationships:
+  - Sales.SalesOrderDetail.SalesOrderID = Sales.SalesOrderHeader.SalesOrderID
+  - Sales.SalesOrderDetail.ProductID = Production.Product.ProductID
+  - Sales.SalesOrderDetail.SpecialOfferID = Sales.SpecialOffer.SpecialOfferID
+  - Sales.SalesOrderHeader.CustomerID = Sales.Customer.CustomerID
+  - Sales.SalesOrderHeader.TerritoryID = Sales.SalesTerritory.TerritoryID
+  - Sales.SalesOrderHeader.SalesPersonID = Sales.SalesPerson.BusinessEntityID
+  - Sales.SalesOrderHeader.SalesPersonID = Sales.vSalesPersonSalesByFiscalYears.SalesPersonID
+  - Sales.SalesOrderHeader.CurrencyRateID = Sales.CurrencyRate.CurrencyRateID
+  - Sales.Customer.StoreID = Sales.Store.BusinessEntityID
+  - Sales.SalesPersonQuotaHistory.BusinessEntityID = Sales.SalesPerson.BusinessEntityID
+  - Sales.SalesOrderHeaderSalesReason.SalesOrderID = Sales.SalesOrderHeader.SalesOrderID
+  - Sales.SalesOrderHeaderSalesReason.SalesReasonID = Sales.SalesReason.SalesReasonID
+  - Production.Product.ProductSubcategoryID = Production.ProductSubcategory.ProductSubcategoryID
+  - Production.ProductSubcategory.ProductCategoryID = Production.ProductCategory.ProductCategoryID
+
+glossary:
+  revenue: >-
+    SUM(Sales.SalesOrderDetail.LineTotal) for orders whose OrderDate is in the period; excludes tax
+    and freight (same definition as the Sales dashboard).
+  orders: COUNT(DISTINCT Sales.SalesOrderHeader.SalesOrderID).
+  average order value: revenue divided by orders.
+  units sold: SUM(Sales.SalesOrderDetail.OrderQty).
+  active customers: COUNT(DISTINCT Sales.SalesOrderHeader.CustomerID) with at least one order in the period.
+  online sales: orders with OnlineOrderFlag = 1 (individual customers).
+  reseller sales: orders with OnlineOrderFlag = 0 (stores, placed by sales people).
+  discount: Sales.SalesOrderDetail.UnitPriceDiscount (fraction of unit price).
+
+documentation:
+  - >-
+    Sales orders cover 2011-05-31 to 2014-06-30. There is no data after 2014-06-30: interpret
+    relative periods such as "this year", "last year" or "last 12 months" relative to that date,
+    and say which dates were used.
+  - >-
+    Years are calendar years unless the user asks for fiscal years. The fiscal year N runs from
+    1 July of N-1 to 30 June of N.
+  - All amounts are in US dollars. Use LineTotal for revenue by product, category or territory.
+  - Sales person and store names are available; customer person names, e-mail addresses,
+    phone numbers, addresses and credit cards are never available.
+
+examples:
+  - question: What was total revenue per year?
+    sql: |-
+      SELECT YEAR(h.OrderDate) AS order_year, SUM(d.LineTotal) AS revenue
+      FROM Sales.SalesOrderHeader AS h
+      JOIN Sales.SalesOrderDetail AS d ON d.SalesOrderID = h.SalesOrderID
+      GROUP BY YEAR(h.OrderDate)
+      ORDER BY order_year
+  - question: Which 10 products had the highest revenue in 2013?
+    sql: |-
+      SELECT TOP (10) p.Name AS product, SUM(d.LineTotal) AS revenue, SUM(d.OrderQty) AS units
+      FROM Sales.SalesOrderHeader AS h
+      JOIN Sales.SalesOrderDetail AS d ON d.SalesOrderID = h.SalesOrderID
+      JOIN Production.Product AS p ON p.ProductID = d.ProductID
+      WHERE h.OrderDate >= '2013-01-01' AND h.OrderDate < '2014-01-01'
+      GROUP BY p.Name
+      ORDER BY revenue DESC
+  - question: Revenue by sales territory in 2013
+    sql: |-
+      SELECT t.Name AS territory, t.[Group] AS territory_group, SUM(d.LineTotal) AS revenue
+      FROM Sales.SalesOrderHeader AS h
+      JOIN Sales.SalesOrderDetail AS d ON d.SalesOrderID = h.SalesOrderID
+      JOIN Sales.SalesTerritory AS t ON t.TerritoryID = h.TerritoryID
+      WHERE h.OrderDate >= '2013-01-01' AND h.OrderDate < '2014-01-01'
+      GROUP BY t.Name, t.[Group]
+      ORDER BY revenue DESC
+  - question: Monthly number of online and reseller orders in 2013
+    sql: |-
+      SELECT DATEFROMPARTS(YEAR(h.OrderDate), MONTH(h.OrderDate), 1) AS order_month,
+             SUM(CASE WHEN h.OnlineOrderFlag = 1 THEN 1 ELSE 0 END) AS online_orders,
+             SUM(CASE WHEN h.OnlineOrderFlag = 0 THEN 1 ELSE 0 END) AS reseller_orders
+      FROM Sales.SalesOrderHeader AS h
+      WHERE h.OrderDate >= '2013-01-01' AND h.OrderDate < '2014-01-01'
+      GROUP BY DATEFROMPARTS(YEAR(h.OrderDate), MONTH(h.OrderDate), 1)
+      ORDER BY order_month
+  - question: Revenue by product category
+    sql: |-
+      SELECT c.Name AS category, SUM(d.LineTotal) AS revenue
+      FROM Sales.SalesOrderDetail AS d
+      JOIN Production.Product AS p ON p.ProductID = d.ProductID
+      JOIN Production.ProductSubcategory AS sc ON sc.ProductSubcategoryID = p.ProductSubcategoryID
+      JOIN Production.ProductCategory AS c ON c.ProductCategoryID = sc.ProductCategoryID
+      GROUP BY c.Name
+      ORDER BY revenue DESC
+  - question: Who were the top 5 sales people by revenue in 2013?
+    sql: |-
+      SELECT TOP (5) sp.FullName AS sales_person, sp.SalesTerritory AS territory,
+             SUM(h.SubTotal) AS revenue
+      FROM Sales.SalesOrderHeader AS h
+      JOIN Sales.vSalesPersonSalesByFiscalYears AS sp ON sp.SalesPersonID = h.SalesPersonID
+      WHERE h.OrderDate >= '2013-01-01' AND h.OrderDate < '2014-01-01'
+      GROUP BY sp.FullName, sp.SalesTerritory
+      ORDER BY revenue DESC
+  - question: How much revenue did discounted order lines generate per special offer?
+    sql: |-
+      SELECT so.Description AS special_offer, so.DiscountPct AS discount_pct,
+             SUM(d.LineTotal) AS revenue, COUNT(DISTINCT d.SalesOrderID) AS orders
+      FROM Sales.SalesOrderDetail AS d
+      JOIN Sales.SpecialOffer AS so ON so.SpecialOfferID = d.SpecialOfferID
+      WHERE d.SpecialOfferID <> 1
+      GROUP BY so.Description, so.DiscountPct
+      ORDER BY revenue DESC

@@ -1,0 +1,207 @@
+# Purchasing department catalog for Text-to-SQL.
+# Vendor contact persons (names, e-mail, phone) are never available.
+# See docs/architecture/security.md (SQL data-access matrix).
+department: PURCHASING
+description: >-
+  Vendors, purchase orders and order lines, received and rejected quantities, product vendors
+  (lead times, prices), ship methods, inventory and the product catalog.
+
+tables:
+  Purchasing.Vendor:
+    description: Vendors (suppliers), 104 rows.
+    columns:
+      BusinessEntityID: {type: int, description: 'Primary key (vendor id); equals PurchaseOrderHeader.VendorID.'}
+      AccountNumber: {type: nvarchar, description: 'Vendor account number.'}
+      Name: {type: nvarchar, description: 'Vendor name.'}
+      CreditRating: {type: tinyint, description: '1 = Superior, 2 = Excellent, 3 = Above average, 4 = Average, 5 = Below average.'}
+      PreferredVendorStatus: {type: bit, description: '1 = preferred vendor.'}
+      ActiveFlag: {type: bit, description: '1 = vendor is active.'}
+  Purchasing.PurchaseOrderHeader:
+    description: One row per purchase order.
+    columns:
+      PurchaseOrderID: {type: int, description: 'Primary key.'}
+      Status: {type: tinyint, description: '1 = Pending, 2 = Approved, 3 = Rejected, 4 = Complete.'}
+      EmployeeID: {type: int, description: 'Purchasing employee who created the order (id only).'}
+      VendorID: {type: int, description: 'Vendor; joins Purchasing.Vendor.BusinessEntityID.'}
+      ShipMethodID: {type: int, description: 'Ship method; joins Purchasing.ShipMethod.'}
+      OrderDate: {type: datetime, description: 'Order date; use for time periods.'}
+      ShipDate: {type: datetime, description: 'Expected ship date.'}
+      SubTotal: {type: money, description: 'Sum of the order''s line totals in USD.'}
+      TaxAmt: {type: money, description: 'Tax in USD.'}
+      Freight: {type: money, description: 'Freight cost in USD.'}
+      TotalDue: {type: money, description: 'SubTotal + TaxAmt + Freight in USD.'}
+  Purchasing.PurchaseOrderDetail:
+    description: One row per purchase order line.
+    columns:
+      PurchaseOrderID: {type: int, description: 'Order; joins PurchaseOrderHeader.'}
+      PurchaseOrderDetailID: {type: int, description: 'Line id.'}
+      DueDate: {type: datetime, description: 'Date the product is expected.'}
+      OrderQty: {type: smallint, description: 'Quantity ordered.'}
+      ProductID: {type: int, description: 'Product; joins Production.Product.'}
+      UnitPrice: {type: money, description: 'Price per unit in USD.'}
+      LineTotal: {type: money, description: 'OrderQty x UnitPrice in USD.'}
+      ReceivedQty: {type: decimal, description: 'Quantity received.'}
+      RejectedQty: {type: decimal, description: 'Quantity rejected at inspection.'}
+      StockedQty: {type: decimal, description: 'Quantity accepted into stock (received - rejected).'}
+  Purchasing.ProductVendor:
+    description: Which vendor supplies which product, with lead time and prices.
+    columns:
+      ProductID: {type: int, description: 'Product.'}
+      BusinessEntityID: {type: int, description: 'Vendor.'}
+      AverageLeadTime: {type: int, description: 'Average days from order to receipt.'}
+      StandardPrice: {type: money, description: 'Vendor''s usual price in USD.'}
+      LastReceiptCost: {type: money, description: 'Price paid at the last receipt.'}
+      LastReceiptDate: {type: datetime, description: 'Date of the last receipt.'}
+      MinOrderQty: {type: int, description: 'Minimum order quantity.'}
+      MaxOrderQty: {type: int, description: 'Maximum order quantity.'}
+      OnOrderQty: {type: int, description: 'Quantity currently on order (NULL = none).'}
+      UnitMeasureCode: {type: nchar, description: 'Unit of measure.'}
+  Purchasing.ShipMethod:
+    description: Shipping companies used for purchase orders.
+    columns:
+      ShipMethodID: {type: int, description: 'Primary key.'}
+      Name: {type: nvarchar, description: 'Ship method name.'}
+      ShipBase: {type: money, description: 'Minimum shipping charge.'}
+      ShipRate: {type: money, description: 'Shipping charge per pound.'}
+  Purchasing.vVendorWithAddresses:
+    description: Vendor business locations (company addresses only).
+    columns:
+      BusinessEntityID: {type: int, description: 'Vendor.'}
+      Name: {type: nvarchar, description: 'Vendor name.'}
+      AddressType: {type: nvarchar, description: 'Address type, e.g. Main Office.'}
+      City: {type: nvarchar, description: 'City.'}
+      StateProvinceName: {type: nvarchar, description: 'State or province.'}
+      CountryRegionName: {type: nvarchar, description: 'Country.'}
+  Production.Product:
+    description: Products (purchased components and raw materials have MakeFlag = 0).
+    columns:
+      ProductID: {type: int, description: 'Primary key.'}
+      Name: {type: nvarchar, description: 'Product name.'}
+      ProductNumber: {type: nvarchar, description: 'Product number (SKU).'}
+      MakeFlag: {type: bit, description: '0 = purchased, 1 = manufactured in-house.'}
+      SafetyStockLevel: {type: smallint, description: 'Minimum inventory quantity.'}
+      ReorderPoint: {type: smallint, description: 'Inventory level that triggers a purchase order.'}
+      StandardCost: {type: money, description: 'Standard cost in USD.'}
+      ListPrice: {type: money, description: 'List price in USD.'}
+      ProductSubcategoryID: {type: int, description: 'Subcategory (NULL for components and raw materials).'}
+  Production.ProductSubcategory:
+    description: Product subcategories.
+    columns:
+      ProductSubcategoryID: {type: int, description: 'Primary key.'}
+      ProductCategoryID: {type: int, description: 'Category.'}
+      Name: {type: nvarchar, description: 'Subcategory name.'}
+  Production.ProductCategory:
+    description: 'Product categories: Bikes, Components, Clothing, Accessories.'
+    columns:
+      ProductCategoryID: {type: int, description: 'Primary key.'}
+      Name: {type: nvarchar, description: 'Category name.'}
+  Production.ProductInventory:
+    description: Inventory quantity per product and location.
+    columns:
+      ProductID: {type: int, description: 'Product.'}
+      LocationID: {type: smallint, description: 'Location; joins Production.Location.'}
+      Shelf: {type: nvarchar, description: 'Shelf.'}
+      Bin: {type: tinyint, description: 'Bin.'}
+      Quantity: {type: smallint, description: 'Quantity on hand.'}
+  Production.Location:
+    description: Inventory and work center locations.
+    columns:
+      LocationID: {type: smallint, description: 'Primary key.'}
+      Name: {type: nvarchar, description: 'Location name.'}
+      CostRate: {type: smallmoney, description: 'Hourly cost rate.'}
+      Availability: {type: decimal, description: 'Work capacity in hours.'}
+
+relationships:
+  - Purchasing.PurchaseOrderDetail.PurchaseOrderID = Purchasing.PurchaseOrderHeader.PurchaseOrderID
+  - Purchasing.PurchaseOrderHeader.VendorID = Purchasing.Vendor.BusinessEntityID
+  - Purchasing.PurchaseOrderHeader.ShipMethodID = Purchasing.ShipMethod.ShipMethodID
+  - Purchasing.PurchaseOrderDetail.ProductID = Production.Product.ProductID
+  - Purchasing.ProductVendor.ProductID = Production.Product.ProductID
+  - Purchasing.ProductVendor.BusinessEntityID = Purchasing.Vendor.BusinessEntityID
+  - Purchasing.vVendorWithAddresses.BusinessEntityID = Purchasing.Vendor.BusinessEntityID
+  - Production.ProductInventory.ProductID = Production.Product.ProductID
+  - Production.ProductInventory.LocationID = Production.Location.LocationID
+  - Production.Product.ProductSubcategoryID = Production.ProductSubcategory.ProductSubcategoryID
+  - Production.ProductSubcategory.ProductCategoryID = Production.ProductCategory.ProductCategoryID
+
+glossary:
+  spend: >-
+    SUM(Purchasing.PurchaseOrderDetail.LineTotal) for purchase orders dated in the period,
+    excluding rejected orders (PurchaseOrderHeader.Status <> 3), same as the Purchasing dashboard.
+  purchase orders: COUNT(DISTINCT PurchaseOrderHeader.PurchaseOrderID), excluding rejected orders.
+  rejection rate: SUM(RejectedQty) / SUM(ReceivedQty) on order lines.
+  lead time: Purchasing.ProductVendor.AverageLeadTime in days.
+  below reorder point: total inventory Quantity of a product is below Production.Product.ReorderPoint.
+
+documentation:
+  - >-
+    Purchase orders cover 2011-04-16 to 2014-09-22. Interpret relative periods such as "last year"
+    relative to that date and say which dates were used.
+  - All amounts are in US dollars. Exclude rejected orders (Status = 3) from spend unless the
+    question is about rejections or order status.
+  - Vendor contact persons, their e-mail addresses and phone numbers are never available.
+
+examples:
+  - question: What was the purchasing spend per year?
+    sql: |-
+      SELECT YEAR(h.OrderDate) AS order_year, SUM(d.LineTotal) AS spend
+      FROM Purchasing.PurchaseOrderHeader AS h
+      JOIN Purchasing.PurchaseOrderDetail AS d ON d.PurchaseOrderID = h.PurchaseOrderID
+      WHERE h.Status <> 3
+      GROUP BY YEAR(h.OrderDate)
+      ORDER BY order_year
+  - question: Which 10 vendors received the most spend?
+    sql: |-
+      SELECT TOP (10) v.Name AS vendor, SUM(d.LineTotal) AS spend,
+             COUNT(DISTINCT h.PurchaseOrderID) AS purchase_orders
+      FROM Purchasing.PurchaseOrderHeader AS h
+      JOIN Purchasing.PurchaseOrderDetail AS d ON d.PurchaseOrderID = h.PurchaseOrderID
+      JOIN Purchasing.Vendor AS v ON v.BusinessEntityID = h.VendorID
+      WHERE h.Status <> 3
+      GROUP BY v.Name
+      ORDER BY spend DESC
+  - question: Which vendors have the highest rejection rate?
+    sql: |-
+      SELECT TOP (10) v.Name AS vendor, SUM(d.ReceivedQty) AS received_qty,
+             SUM(d.RejectedQty) AS rejected_qty,
+             CAST(SUM(d.RejectedQty) / NULLIF(SUM(d.ReceivedQty), 0) AS decimal(6, 4)) AS rejection_rate
+      FROM Purchasing.PurchaseOrderHeader AS h
+      JOIN Purchasing.PurchaseOrderDetail AS d ON d.PurchaseOrderID = h.PurchaseOrderID
+      JOIN Purchasing.Vendor AS v ON v.BusinessEntityID = h.VendorID
+      GROUP BY v.Name
+      HAVING SUM(d.RejectedQty) > 0
+      ORDER BY rejection_rate DESC
+  - question: How many purchase orders are in each status?
+    sql: |-
+      SELECT CASE h.Status WHEN 1 THEN 'Pending' WHEN 2 THEN 'Approved'
+                           WHEN 3 THEN 'Rejected' WHEN 4 THEN 'Complete' END AS status,
+             COUNT(*) AS purchase_orders, SUM(h.SubTotal) AS order_value
+      FROM Purchasing.PurchaseOrderHeader AS h
+      GROUP BY h.Status
+      ORDER BY h.Status
+  - question: Spend by ship method in 2013
+    sql: |-
+      SELECT sm.Name AS ship_method, SUM(d.LineTotal) AS spend
+      FROM Purchasing.PurchaseOrderHeader AS h
+      JOIN Purchasing.PurchaseOrderDetail AS d ON d.PurchaseOrderID = h.PurchaseOrderID
+      JOIN Purchasing.ShipMethod AS sm ON sm.ShipMethodID = h.ShipMethodID
+      WHERE h.Status <> 3 AND h.OrderDate >= '2013-01-01' AND h.OrderDate < '2014-01-01'
+      GROUP BY sm.Name
+      ORDER BY spend DESC
+  - question: Which purchased products are below their reorder point?
+    sql: |-
+      SELECT p.Name AS product, p.ReorderPoint AS reorder_point, SUM(i.Quantity) AS quantity_on_hand
+      FROM Production.Product AS p
+      JOIN Production.ProductInventory AS i ON i.ProductID = p.ProductID
+      WHERE p.MakeFlag = 0
+      GROUP BY p.Name, p.ReorderPoint
+      HAVING SUM(i.Quantity) < p.ReorderPoint
+      ORDER BY quantity_on_hand
+  - question: Average vendor lead time per vendor for the 10 slowest vendors
+    sql: |-
+      SELECT TOP (10) v.Name AS vendor, AVG(CAST(pv.AverageLeadTime AS decimal(8, 2))) AS avg_lead_time_days,
+             COUNT(*) AS products
+      FROM Purchasing.ProductVendor AS pv
+      JOIN Purchasing.Vendor AS v ON v.BusinessEntityID = pv.BusinessEntityID
+      GROUP BY v.Name
+      ORDER BY avg_lead_time_days DESC
