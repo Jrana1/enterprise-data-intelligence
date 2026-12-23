@@ -39,7 +39,8 @@ class RelevanceGrade(BaseModel):
 
 
 class RewrittenQuery(BaseModel):
-    query: str = Field(min_length=2, max_length=300, description="Improved search query")
+    # Length is bounded in code (clamp_query) so a long answer does not fail the agent.
+    query: str = Field(min_length=2, description="Improved search query, at most 20 words")
 
 
 class GroundedAnswer(BaseModel):

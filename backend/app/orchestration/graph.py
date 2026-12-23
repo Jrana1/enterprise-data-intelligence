@@ -46,13 +46,14 @@ from app.agents.routing.contracts import (
 )
 from app.agents.sales.agent import build_agent as build_sales_agent
 from app.agents.shared.context import AgentContext
+from app.agents.shared.llm import visible_text
 from app.agents.shared.prompts import (
     CONTEXTUALIZE_SYSTEM,
     SYNTHESIZE_SYSTEM,
     StandaloneQuestion,
 )
 from app.agents.shared.rag_agent import TRANSIENT_RETRY, DepartmentAgentGraph, failed_result
-from app.agents.shared.schemas import AgentStatus, Citation, DepartmentResult
+from app.agents.shared.schemas import DEPARTMENT_NAMES, AgentStatus, Citation, DepartmentResult
 from app.observability.graph_tracing import traced_node
 from app.orchestration.state import (
     AnswerStatus,
@@ -75,11 +76,6 @@ AGENT_BUILDERS: dict[Department, Callable[[], DepartmentAgentGraph]] = {
     Department.SALES: build_sales_agent,
     Department.HR: build_hr_agent,
     Department.PURCHASING: build_purchasing_agent,
-}
-DEPARTMENT_NAMES: dict[Department, str] = {
-    Department.SALES: "Sales",
-    Department.HR: "Human Resources",
-    Department.PURCHASING: "Purchasing",
 }
 FINAL_ANSWER_TAG = "final_answer"
 PREFERENCES_NAMESPACE = "preferences"
@@ -230,7 +226,17 @@ async def authorize(state: AssistantState, runtime: Runtime[AgentContext]) -> Co
     )
     question = state["standalone_question"]
     return Command(
-        goto=[Send(AGENT_NODES[d], {"department": d, "question": question}) for d in ordered],
+        goto=[
+            Send(
+                AGENT_NODES[d],
+                {
+                    "department": d,
+                    "question": question,
+                    "other_departments": [o for o in ordered if o is not d],
+                },
+            )
+            for d in ordered
+        ],
         update={"authorized_departments": ordered, "denied_departments": denied},
     )
 
@@ -317,18 +323,22 @@ async def synthesize(state: AssistantState, runtime: Runtime[AgentContext]) -> d
     results = sorted(state.get("department_results", []), key=lambda r: r.department)
     routing = state.get("routing")
     answered = [r for r in results if r.status is AgentStatus.ANSWERED]
-    citations = {c.ref: c for r in answered for c in r.citations}
+    # Partial answers flagged insufficient_evidence still cite what they do state; their
+    # citations were validated against the retrieved chunks, so they are kept.
+    citations = {c.ref: c for r in results for c in r.citations}
 
-    if not answered:
+    cited = [r for r in results if r.citations]
+    if len(results) > 1 and cited:
+        all_answered = len(answered) == len(results)
+        status = AnswerStatus.ANSWERED if all_answered else AnswerStatus.PARTIAL
+        text = await _combine(results, runtime)
+    elif not answered:
         failed = all(r.status is AgentStatus.FAILED for r in results)
         status = AnswerStatus.ERROR if failed else AnswerStatus.INSUFFICIENT_EVIDENCE
         text = "\n\n".join(r.answer for r in results) or "No department could answer this."
-    elif len(results) == 1:
+    else:
         status = AnswerStatus.ANSWERED
         text = answered[0].answer
-    else:
-        status = AnswerStatus.ANSWERED if len(answered) == len(results) else AnswerStatus.PARTIAL
-        text = await _combine(results, runtime)
 
     text = _MARKER.sub(lambda m: m.group(0) if m.group(1) in citations else "", text).strip()
     used = [citations[ref] for ref in dict.fromkeys(_MARKER.findall(text)) if ref in citations]
@@ -444,14 +454,7 @@ def _role(message: AnyMessage) -> str:
 
 
 def _text(message: Any) -> str:
-    content = getattr(message, "content", message)
-    if isinstance(content, str):
-        return content
-    if isinstance(content, list):
-        return "".join(
-            part.get("text", "") if isinstance(part, dict) else str(part) for part in content
-        )
-    return str(content)
+    return visible_text(getattr(message, "content", message))
 
 
 # --- graph ------------------------------------------------------------------------------------

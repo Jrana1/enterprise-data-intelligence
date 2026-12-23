@@ -6,6 +6,12 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from app.security.permissions import Department
 
+DEPARTMENT_NAMES: dict[Department, str] = {
+    Department.SALES: "Sales",
+    Department.HR: "Human Resources",
+    Department.PURCHASING: "Purchasing",
+}
+
 CITATION_PREFIX: dict[Department, str] = {
     Department.SALES: "S",
     Department.HR: "H",

@@ -20,7 +20,7 @@ from pathlib import Path
 from pydantic import ValidationError
 
 from app.config import Settings, get_settings
-from app.rag.embeddings.factory import build_embeddings
+from app.rag.embeddings.factory import DimensionCheckedEmbeddings, build_embeddings
 from app.rag.ingestion.extractors import (
     LOCAL_TEXT_SUFFIXES,
     DocumentIntelligenceExtractor,
@@ -92,6 +92,7 @@ async def run(args: argparse.Namespace, settings: Settings) -> int:
     extractor = build_extractor(settings, local_only=args.local_only)
 
     store: AzureSearchStore | None = None
+    embedder: DimensionCheckedEmbeddings | None = None
     pipeline: IngestionPipeline
     if args.dry_run:
         pipeline = IngestionPipeline(settings.ingestion, extractor)
@@ -133,6 +134,8 @@ async def run(args: argparse.Namespace, settings: Settings) -> int:
     finally:
         if store is not None:
             await store.close()
+        if embedder is not None:
+            await embedder.aclose()
     done = len(items) - failures - skipped
     print(f"\n{done} documents, {total_chunks} chunks, {skipped} skipped, {failures} failed.")
     return 1 if failures else 0

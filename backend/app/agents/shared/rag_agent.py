@@ -10,12 +10,14 @@
 - Citations are validated against the retrieved chunks; unknown markers are removed.
 """
 
+import logging
 import re
 from collections.abc import Sequence
-from typing import Any, TypedDict
+from typing import Any, NotRequired, TypedDict
 
 from azure.core.exceptions import HttpResponseError, ServiceRequestError
 from httpx import HTTPError
+from langchain_core.exceptions import OutputParserException
 from langchain_core.messages import HumanMessage, SystemMessage
 from langgraph.config import get_stream_writer
 from langgraph.errors import NodeTimeoutError
@@ -23,6 +25,7 @@ from langgraph.graph import END, START, StateGraph
 from langgraph.graph.state import CompiledStateGraph
 from langgraph.runtime import Runtime
 from langgraph.types import RetryPolicy
+from pydantic import ValidationError
 
 from app.agents.shared.context import AgentContext
 from app.agents.shared.prompts import (
@@ -35,18 +38,28 @@ from app.agents.shared.prompts import (
     grade_system,
     rewrite_system,
 )
-from app.agents.shared.schemas import CITATION_PREFIX, AgentStatus, Citation, DepartmentResult
+from app.agents.shared.schemas import (
+    CITATION_PREFIX,
+    DEPARTMENT_NAMES,
+    AgentStatus,
+    Citation,
+    DepartmentResult,
+)
 from app.observability.graph_tracing import traced_node
 from app.rag.models import RetrievedChunk
 from app.security.permissions import Department
 
 _MARKER = re.compile(r"\[(\d{1,3})\]")
 _MAX_CONTEXT_CHUNKS = 8
+MAX_QUERY_CHARS = 300
+logger = logging.getLogger(__name__)
 
 
 class DepartmentAgentInput(TypedDict):
     department: Department
     question: str
+    # Other departments answering the same question in parallel (multi-department questions).
+    other_departments: NotRequired[list[Department]]
 
 
 class DepartmentAgentOutput(TypedDict):
@@ -115,15 +128,23 @@ def build_department_agent(profile: DepartmentProfile) -> DepartmentAgentGraph:
         if not chunks:
             return {"relevant": [], "sufficient": False}
         model = runtime.context.services.rag_model.with_structured_output(RelevanceGrade)
-        raw = await model.ainvoke(
-            [
-                SystemMessage(grade_system(profile)),
-                HumanMessage(
-                    f"Question: {state['question']}\n\nDocuments:\n{format_documents(chunks)}"
-                ),
-            ]
-        )
-        result = raw if isinstance(raw, RelevanceGrade) else RelevanceGrade.model_validate(raw)
+        try:
+            raw = await model.ainvoke(
+                [
+                    SystemMessage(grade_system(profile)),
+                    HumanMessage(
+                        f"{_task(state, profile)}\n\nDocuments:\n{format_documents(chunks)}"
+                    ),
+                ]
+            )
+            result = raw if isinstance(raw, RelevanceGrade) else RelevanceGrade.model_validate(raw)
+        except (ValidationError, OutputParserException) as exc:
+            # Unusable grade: answer from the top results; generation still validates citations.
+            logger.warning(
+                "Relevance grading output invalid; using top results",
+                extra={"department": department.value, "error": type(exc).__name__},
+            )
+            return {"relevant": chunks[:_MAX_CONTEXT_CHUNKS], "sufficient": True}
         keep = {n for n in result.relevant_documents if 1 <= n <= len(chunks)}
         relevant = [c for n, c in enumerate(chunks, start=1) if n in keep]
         return {"relevant": relevant, "sufficient": result.sufficient and bool(relevant)}
@@ -143,11 +164,11 @@ def build_department_agent(profile: DepartmentProfile) -> DepartmentAgentGraph:
         raw = await model.ainvoke(
             [
                 SystemMessage(rewrite_system(profile)),
-                HumanMessage(f"Question: {state['question']}\nQueries already tried:\n{tried}"),
+                HumanMessage(f"{_task(state, profile)}\nQueries already tried:\n{tried}"),
             ]
         )
         result = raw if isinstance(raw, RewrittenQuery) else RewrittenQuery.model_validate(raw)
-        query = result.query.strip()
+        query = clamp_query(result.query)
         if query.lower() in {q.lower() for q in state.get("queries", [])}:
             query = f"{query} {profile.display_name} policy"
         get_stream_writer()({"type": "query_rewritten", "department": department.value})
@@ -176,7 +197,7 @@ def build_department_agent(profile: DepartmentProfile) -> DepartmentAgentGraph:
                 [
                     SystemMessage(answer_system(profile)),
                     HumanMessage(
-                        f"Question: {state['question']}\n\nDocuments:\n{format_documents(relevant)}"
+                        f"{_task(state, profile)}\n\nDocuments:\n{format_documents(relevant)}"
                     ),
                 ]
             )
@@ -250,11 +271,33 @@ def build_result(
     )
 
 
+def _task(state: DepartmentAgentState, profile: DepartmentProfile) -> str:
+    """The question, scoped to this department when other departments answer the rest."""
+    others = state.get("other_departments") or []
+    if not others:
+        return f"Question: {state['question']}"
+    names = ", ".join(DEPARTMENT_NAMES[d] for d in others)
+    return (
+        f"Question: {state['question']}\n"
+        f"Scope: this question also involves {names}, whose specialists answer their part "
+        f"separately. Address only the {profile.display_name} part; do not treat the other "
+        "parts as missing evidence."
+    )
+
+
+def clamp_query(query: str, limit: int = MAX_QUERY_CHARS) -> str:
+    """Search queries are bounded in code; models sometimes return long keyword lists."""
+    query = " ".join(query.split())
+    if len(query) <= limit:
+        return query
+    return query[:limit].rsplit(" ", 1)[0] or query[:limit]
+
+
 def failed_result(department: Department, error_code: str) -> DepartmentResult:
     return DepartmentResult(
         department=department,
         status=AgentStatus.FAILED,
-        answer="The document search for this department is temporarily unavailable.",
+        answer=f"The {DEPARTMENT_NAMES[department]} document search is temporarily unavailable.",
         error_code=error_code,
     )
 
