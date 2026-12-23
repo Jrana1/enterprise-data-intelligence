@@ -25,6 +25,8 @@ CHECKPOINT_TYPES: tuple[tuple[str, str], ...] = (
     ("app.agents.shared.schemas", "DepartmentResult"),
     ("app.agents.shared.schemas", "AgentStatus"),
     ("app.agents.shared.schemas", "Citation"),
+    ("app.agents.shared.schemas", "SqlData"),
+    ("app.agents.shared.schemas", "ChartSpec"),
     ("app.orchestration.state", "FinalAnswer"),
     ("app.orchestration.state", "AnswerStatus"),
     ("app.orchestration.state", "RefusalReason"),

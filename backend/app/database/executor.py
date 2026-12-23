@@ -30,6 +30,8 @@ from app.config import DatabaseSettings
 logger = logging.getLogger(__name__)
 
 _CACHE_MAX_ENTRIES = 512
+_DATABASE_USER = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,127}$")
+_SQLSTATE = re.compile(r"^[0-9A-Z]{5}$")
 
 _READ_ONLY_START = re.compile(r"^\s*(SELECT|WITH)\b", re.IGNORECASE)
 _FORBIDDEN = re.compile(
@@ -45,13 +47,22 @@ class DataSourceUnavailableError(Exception):
 
 
 class QueryExecutionError(Exception):
-    """A query failed. The message is generic; details are only logged by type."""
+    """A query failed. The message is generic; details are only logged by type.
+
+    `sqlstate` (e.g. `42S22` invalid column, `HYT00` timeout) is a standard error class without
+    any database text; the Text-to-SQL agent uses it to correct a query.
+    """
+
+    def __init__(self, message: str, sqlstate: str | None = None) -> None:
+        super().__init__(message)
+        self.sqlstate = sqlstate
 
 
 @dataclass(frozen=True)
 class QueryResult:
     rows: Sequence[Mapping[str, Any]]
     truncated: bool
+    columns: tuple[str, ...] = ()
 
 
 class SqlExecutor(Protocol):
@@ -63,6 +74,19 @@ class SqlExecutor(Protocol):
         params: Mapping[str, Any] | None = None,
         *,
         max_rows: int | None = None,
+    ) -> QueryResult: ...
+
+
+class ImpersonatingSqlExecutor(Protocol):
+    """Executor for generated SQL: can run a statement as a less privileged database user."""
+
+    async def fetch_all(
+        self,
+        statement: TextClause,
+        params: Mapping[str, Any] | None = None,
+        *,
+        max_rows: int | None = None,
+        execute_as: str | None = None,
     ) -> QueryResult: ...
 
 
@@ -122,41 +146,71 @@ class ReadOnlySqlExecutor:
         params: Mapping[str, Any] | None = None,
         *,
         max_rows: int | None = None,
+        execute_as: str | None = None,
     ) -> QueryResult:
+        """Runs a read-only statement; `execute_as` impersonates a (less privileged) database
+        user for this statement only (`EXECUTE AS USER` ... `REVERT`)."""
         check_read_only(statement.text)
+        if execute_as is not None and not _DATABASE_USER.match(execute_as):
+            raise ValueError("invalid database user name")
         limit = min(max_rows or self._settings.max_result_rows, self._settings.max_result_rows)
-        return await run_in_threadpool(self._fetch_all_sync, statement, dict(params or {}), limit)
+        return await run_in_threadpool(
+            self._fetch_all_sync, statement, dict(params or {}), limit, execute_as
+        )
 
     def _fetch_all_sync(
-        self, statement: TextClause, params: dict[str, Any], limit: int
+        self,
+        statement: TextClause,
+        params: dict[str, Any],
+        limit: int,
+        execute_as: str | None = None,
     ) -> QueryResult:
         # Results depend only on SQL text and parameters, so cached entries are shared across
         # users. Callers authorize *before* executing; caching never bypasses those checks.
-        cache_key = (statement.text, tuple(sorted(params.items())), limit)
+        cache_key = (statement.text, tuple(sorted(params.items())), limit, execute_as)
         cached = self._cache_get(cache_key)
         if cached is not None:
             return cached
         with self._slots:
-            result = self._run(statement, params, limit)
+            result = self._run(statement, params, limit, execute_as)
         self._cache_put(cache_key, result)
         return result
 
-    def _run(self, statement: TextClause, params: dict[str, Any], limit: int) -> QueryResult:
+    def _run(
+        self,
+        statement: TextClause,
+        params: dict[str, Any],
+        limit: int,
+        execute_as: str | None = None,
+    ) -> QueryResult:
         engine = self._get_engine()
         started = time.perf_counter()
         try:
             with engine.connect() as connection:
                 try:
-                    result = connection.execute(statement, params)
-                    rows = [dict(row) for row in result.mappings().fetchmany(limit + 1)]
+                    if execute_as is not None:
+                        # Name validated against _DATABASE_USER; EXECUTE AS takes no parameters.
+                        connection.exec_driver_sql(f"EXECUTE AS USER = N'{execute_as}'")
+                    try:
+                        result = connection.execute(statement, params)
+                        columns = tuple(result.keys())
+                        rows = [dict(row) for row in result.mappings().fetchmany(limit + 1)]
+                    finally:
+                        if execute_as is not None:
+                            connection.exec_driver_sql("REVERT")
                 finally:
                     connection.rollback()
         except SQLAlchemyError as exc:
+            sqlstate = _sqlstate(exc)
             logger.error(
                 "SQL query failed",
-                extra={"error_type": type(exc).__name__, "duration_ms": _elapsed_ms(started)},
+                extra={
+                    "error_type": type(exc).__name__,
+                    "sqlstate": sqlstate,
+                    "duration_ms": _elapsed_ms(started),
+                },
             )
-            raise QueryExecutionError("Query failed") from exc
+            raise QueryExecutionError("Query failed", sqlstate) from exc
         truncated = len(rows) > limit
         logger.debug(
             "SQL query executed",
@@ -166,7 +220,7 @@ class ReadOnlySqlExecutor:
                 "duration_ms": _elapsed_ms(started),
             },
         )
-        return QueryResult(rows=rows[:limit], truncated=truncated)
+        return QueryResult(rows=rows[:limit], truncated=truncated, columns=columns)
 
     def _cache_get(self, key: tuple[Any, ...]) -> QueryResult | None:
         if self._settings.result_cache_seconds <= 0:
@@ -199,6 +253,12 @@ class ReadOnlySqlExecutor:
             if self._engine is not None:
                 self._engine.dispose()
                 self._engine = None
+
+
+def _sqlstate(exc: SQLAlchemyError) -> str | None:
+    args = getattr(getattr(exc, "orig", None), "args", ())
+    code = args[0] if args else None
+    return code if isinstance(code, str) and _SQLSTATE.match(code) else None
 
 
 def _elapsed_ms(started: float) -> int:
