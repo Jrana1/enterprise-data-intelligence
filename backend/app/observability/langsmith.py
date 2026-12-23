@@ -35,6 +35,11 @@ class LangSmithTracing:
         self._project = settings.project
         self.content = settings.content
 
+    @property
+    def client(self) -> Client:
+        """The configured client (honours ``content``); used for evaluation experiments."""
+        return self._client
+
     def tracer(self, metadata: dict[str, str]) -> LangChainTracer:
         return LangChainTracer(
             project_name=self._project,

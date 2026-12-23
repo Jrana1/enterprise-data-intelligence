@@ -55,6 +55,10 @@ Verified on 2026-12-23 with `mistral-large-4-0` and `jev-1.14.0` (live run again
 - Department relevance is asked as "user_question asks, *at least in part*, about a topic owned by this department" with true/false criteria. The earlier wording ("answering requires knowledge owned by …") gave ~0.6 to each half of a two-department question, below the 0.7 threshold; the new wording gave 0.97 to both, while single-department questions stayed clear (8 hand-written questions, not a formal evaluation).
 - When several departments are dispatched, each agent is told which other departments answer the rest and answers only its own part.
 
+## Evaluation judge
+
+`EDI_EVALUATION_MODEL__*` configures the LLM-as-judge for offline evaluation (`app/evaluation`, RAGAS). It is never used to answer users. RAGAS 0.4 needs an OpenAI-compatible client, so `BASE_URL` is required (Mistral: `https://api.mistral.ai/v1`). Use a different, non-reasoning model than the RAG/answer models (verified with `mistral-medium-latest` judging `mistral-large-4-0`) and leave room for long answers (`MAX_TOKENS=8192`). See [evaluation](../evaluation/README.md).
+
 ## Cross-cutting controls
 
 Timeouts, retry limits, token limits and per-role rate limits are configured per role. All model calls emit OpenTelemetry spans with role, provider, model, latency, token usage and outcome — never prompt text.
