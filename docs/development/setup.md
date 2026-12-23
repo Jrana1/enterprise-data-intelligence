@@ -60,32 +60,35 @@ The backend reads `.env` from its working directory; copy or link the root `.env
 Needs Azure AI Search, Azure AI Document Intelligence (for PDF/Office files), a Mistral API key
 and, for routing, a TypeSafe (Jev) key. See [agentic-rag.md](../architecture/agentic-rag.md).
 
-1. Provision the Azure services (`infra/terraform/ai.tf`, see [deployment](../deployment/README.md))
-   and read the values:
+1. Provision the Azure services, write their endpoints and keys into `backend/.env` and ingest the
+   Markdown documents with one script (from the repository root, signed in with `az login` as
+   subscription Owner):
    ```powershell
-   cd infra\terraform
-   terraform output search_endpoint
-   terraform output -raw search_admin_key
-   terraform output document_intelligence_endpoint
-   terraform output -raw document_intelligence_key
+   .\scripts\setup-assistant.ps1
    ```
-2. In `backend/.env` set `EDI_SEARCH__ENDPOINT`, `EDI_SEARCH__API_KEY` (admin key, needed for
-   ingestion), `EDI_DOCUMENT_INTELLIGENCE__ENDPOINT`/`__API_KEY`, the Mistral key in
-   `EDI_RAG_MODEL__API_KEY`, `EDI_ANSWER_MODEL__API_KEY` and `EDI_EMBEDDING_MODEL__API_KEY`, and
-   `EDI_ROUTER_MODEL__API_KEY` for Jev. Without a Jev key the router fails closed (every question
-   asks for clarification) unless `EDI_ROUTER_MODEL__FALLBACK=specialist_llm`.
+   It applies only the AI resources from `infra/terraform/ai.tf` (Search, Document Intelligence,
+   the backend's *Search Index Data Reader* role; Terraform shows the plan and asks for
+   confirmation; the container apps are not touched), reads `search_endpoint`,
+   `search_admin_key`, `document_intelligence_endpoint` and `document_intelligence_key` from the
+   Terraform outputs into `backend/.env` without printing them, then runs ingestion with
+   `--local-only` (dry run first). Options: `-SkipApply` (services exist), `-SkipIngest`,
+   `-AllDocuments` (PDF/Office too, see step 4), `-Departments HR`, `-SearchLocation` /
+   `-DocumentIntelligenceLocation` (if the region is not allowed), `-AutoApprove`.
+2. In `backend/.env` set the Mistral key in `EDI_RAG_MODEL__API_KEY`, `EDI_ANSWER_MODEL__API_KEY`
+   and `EDI_EMBEDDING_MODEL__API_KEY`, and `EDI_ROUTER_MODEL__API_KEY` for Jev (before step 1's
+   ingestion, which needs the embedding key). Without a Jev key the router fails closed (every
+   question asks for clarification) unless `EDI_ROUTER_MODEL__FALLBACK=specialist_llm`.
 3. Optional persistent conversations: `docker compose up -d postgres`, then set
    `EDI_DATABASE__POSTGRES_DSN=postgresql+psycopg://edi:<password>@localhost:5432/edi` and
    `EDI_ASSISTANT__CHECKPOINTER=postgres` (tables are created on startup).
-4. Install the local extractor (Docling, once; a few GB including PyTorch and models) and ingest
-   documents (from `backend/`):
+4. Later, ingest PDFs and Office files too: install the local extractor (Docling, once; a few GB
+   including PyTorch and models) and re-run the script without the Terraform step:
    ```powershell
-   .\.venv\Scripts\python.exe -m pip install -e ".[dev,ingestion]"
-   .\.venv\Scripts\python.exe ..\knowledge_base\scripts\download_public_corpus.py --sec-contact you@example.com
-   .\.venv\Scripts\python.exe -m app.rag.ingestion.convert_html_corpus ..\knowledge_base\public_corpus\downloads
-   .\.venv\Scripts\python.exe -m app.rag.ingestion.ingest_corpus ..\knowledge_base\public_corpus\downloads --dry-run
-   .\.venv\Scripts\python.exe -m app.rag.ingestion.ingest_corpus ..\knowledge_base\public_corpus\downloads
+   cd backend; .\.venv\Scripts\python.exe -m pip install -e ".[dev,ingestion]"; cd ..
+   .\scripts\setup-assistant.ps1 -SkipApply -AllDocuments
    ```
+   The corpus itself comes from `knowledge_base\scripts\download_public_corpus.py` and
+   `python -m app.rag.ingestion.convert_html_corpus` (see `knowledge_base/README.md`).
    With the free Document Intelligence tier keep `EDI_DOCUMENT_INTELLIGENCE__MAX_PAGES=2` and
    `__MAX_REQUEST_BYTES=4194304` (as in `.env.example`): pages 1–2 go to Document Intelligence,
    the rest to Docling. Docling on CPU takes roughly 10–30 s per page range for the first
