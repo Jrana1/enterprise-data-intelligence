@@ -22,8 +22,11 @@ export interface Turn {
   id: string
   question: string
   progress: ProgressEvent[]
-  /** Synthesised text streamed before the final answer (multi-department answers only). */
+  /** Answer text streamed before the final answer arrives. */
   streamingText: string
+  /** Department citation prefix for a streamed single-department answer ([1] -> [H1]). */
+  citationPrefix: string | null
+  stopped: boolean
   answer: FinalAnswer | null
   clarification: ClarificationRequest | null
   error: TurnError | null
@@ -72,7 +75,10 @@ export function useAssistantChat() {
             updateTurn(turnId, (t) => ({ progress: [...t.progress, event.data] }))
             break
           case 'token':
-            updateTurn(turnId, (t) => ({ streamingText: t.streamingText + event.data.text }))
+            updateTurn(turnId, (t) => ({
+              streamingText: t.streamingText + event.data.text,
+              citationPrefix: event.data.citation_prefix ?? null,
+            }))
             break
           case 'clarification':
             updateTurn(turnId, () => ({ clarification: event.data }))
@@ -109,6 +115,8 @@ export function useAssistantChat() {
           question,
           progress: [],
           streamingText: '',
+          citationPrefix: null,
+          stopped: false,
           answer: null,
           clarification: null,
           error: null,
@@ -122,11 +130,24 @@ export function useAssistantChat() {
 
   const clarify = useCallback(
     (turnId: string, response: ClarificationResponse) => {
-      updateTurn(turnId, () => ({ clarification: null, pending: true, streamingText: '' }))
+      updateTurn(turnId, () => ({
+        clarification: null,
+        pending: true,
+        streamingText: '',
+        citationPrefix: null,
+      }))
       return run(turnId, (options) => answerClarification(conversationId, response, options))
     },
     [conversationId, run, updateTurn],
   )
+
+  /** Stops the running answer; the partial streamed text stays visible. */
+  const stop = useCallback(() => {
+    controller.current?.abort()
+    setTurns((current) =>
+      current.map((turn) => (turn.pending ? { ...turn, pending: false, stopped: true } : turn)),
+    )
+  }, [])
 
   const reset = useCallback(() => {
     controller.current?.abort()
@@ -135,5 +156,5 @@ export function useAssistantChat() {
   }, [])
 
   const busy = turns.some((turn) => turn.pending)
-  return { conversationId, turns, busy, ask, clarify, reset }
+  return { conversationId, turns, busy, ask, clarify, stop, reset }
 }

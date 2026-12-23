@@ -45,7 +45,7 @@ async function askQuestion(text: string) {
 }
 
 describe('AssistantPage', () => {
-  it('streams progress and shows the answer with formatted text and sources', async () => {
+  it('streams progress and shows the Markdown answer with citation popovers', async () => {
     const fetchMock = mockApi({
       '/api/v1/me': () => jsonResponse(ME),
       '/messages': () =>
@@ -64,20 +64,35 @@ describe('AssistantPage', () => {
     })
     renderWithProviders(<AssistantPage />, '/assistant')
 
-    await askQuestion('How long is probation?')
+    const user = await askQuestion('How long is probation?')
 
     const answer = await screen.findByRole('article', { name: 'Assistant answer' })
     await within(answer).findByText('Answered')
     expect(within(answer).getByText('1 to 9 months').tagName).toBe('STRONG')
-    expect(within(answer).getAllByRole('button', { name: 'Source H1' })).toHaveLength(2)
-    expect(within(answer).getByText('Location-dependent').closest('li')).not.toBeNull()
-    const sources = within(answer).getByRole('region', { name: 'Sources' })
-    expect(within(sources).getByText('GitLab Handbook - Contracts and Probation Periods')).toBeInTheDocument()
-    expect(within(sources).getByRole('link', { name: 'Original document' })).toHaveAttribute(
+    expect(
+      within(answer)
+        .getByText(/Location-dependent/)
+        .closest('li'),
+    ).not.toBeNull()
+    expect(within(answer).queryByRole('region', { name: 'Sources' })).toBeNull()
+
+    const chips = within(answer).getAllByRole('button', { name: /^Source H1:/ })
+    expect(chips).toHaveLength(2)
+    await user.click(chips[0])
+    const popover = within(answer).getByRole('dialog', { name: 'Source H1' })
+    expect(popover).toHaveTextContent('GitLab Handbook - Contracts and Probation Periods')
+    expect(popover).toHaveTextContent('Some team members have a probationary period')
+    expect(within(popover).getByRole('link', { name: 'Open original document' })).toHaveAttribute(
       'rel',
       'noopener noreferrer',
     )
-    expect(within(answer).getByText('How this was answered (2 steps)')).toBeInTheDocument()
+    await user.keyboard('{Escape}')
+    expect(within(answer).queryByRole('dialog')).toBeNull()
+
+    await user.click(within(answer).getByRole('button', { name: /Worked through 2 steps/ }))
+    expect(within(answer).getByRole('list', { name: 'Steps' })).toHaveTextContent(
+      'Human Resources: found 6 relevant passages',
+    )
     expect(screen.getByText('How long is probation?')).toBeInTheDocument()
 
     const request = fetchMock.mock.calls.find(([url]) => String(url).includes('/messages'))
@@ -87,7 +102,7 @@ describe('AssistantPage', () => {
     })
   })
 
-  it('never renders HTML or links from the model answer', async () => {
+  it('renders GFM tables and never renders HTML, links or images from the model answer', async () => {
     mockApi({
       '/api/v1/me': () => jsonResponse(ME),
       '/messages': () =>
@@ -95,7 +110,8 @@ describe('AssistantPage', () => {
           sse('answer', {
             ...ANSWER,
             answer:
-              'See <img src=x onerror=alert(1)> and [click](https://evil.test) ![x](https://evil.test/a.png)\n\n*Note:* select `Submit`',
+              'See <img src=x onerror=alert(1)> and [click](https://evil.test) ![x](https://evil.test/a.png)\n\n' +
+              '*Note:* select `Submit`\n\n| Year | Revenue |\n| --- | --- |\n| 2026 | $46,398 |',
             citations: [],
           }),
         ]),
@@ -105,11 +121,44 @@ describe('AssistantPage', () => {
     await askQuestion('q')
 
     const answer = await screen.findByRole('article', { name: 'Assistant answer' })
-    await within(answer).findByText(/See <img/)
+    await within(answer).findByText('click')
     expect(answer.querySelector('img')).toBeNull()
     expect(within(answer).queryByRole('link')).toBeNull()
     expect(within(answer).getByText('Note:').tagName).toBe('EM')
     expect(within(answer).getByText('Submit').tagName).toBe('CODE')
+    expect(within(answer).getByRole('cell', { name: '$46,398' })).toBeInTheDocument()
+  })
+
+  it('streams the answer text with mapped citation markers and can be stopped', async () => {
+    const encoder = new TextEncoder()
+    let push: (chunk: string) => void = () => undefined
+    mockApi({
+      '/api/v1/me': () => jsonResponse(ME),
+      '/messages': () =>
+        new Response(
+          new ReadableStream<Uint8Array>({
+            start(controller) {
+              push = (chunk) => controller.enqueue(encoder.encode(chunk))
+            },
+          }),
+          { status: 200, headers: { 'Content-Type': 'text/event-stream' } },
+        ),
+    })
+    renderWithProviders(<AssistantPage />, '/assistant')
+
+    const user = await askQuestion('Leave?')
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Stop' })).toBeInTheDocument())
+    push(sse('progress', { type: 'department_started', department: 'HR' }))
+    push(sse('token', { text: 'Employees get **25 days** [1]', citation_prefix: 'H' }))
+
+    const answer = await screen.findByRole('article', { name: 'Assistant answer' })
+    await within(answer).findByText('25 days')
+    expect(within(answer).getByText('H1')).toBeInTheDocument()
+    expect(within(answer).getByRole('status')).toHaveTextContent('Writing the answer')
+
+    await user.click(screen.getByRole('button', { name: 'Stop' }))
+    expect(await within(answer).findByText(/Stopped/)).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Ask' })).toBeInTheDocument()
   })
 
   it('handles a clarification and resumes the same turn', async () => {

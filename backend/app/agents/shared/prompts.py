@@ -43,14 +43,6 @@ class RewrittenQuery(BaseModel):
     query: str = Field(min_length=2, description="Improved search query, at most 20 words")
 
 
-class GroundedAnswer(BaseModel):
-    answer: str = Field(description="Answer in Markdown with [n] citation markers")
-    citations: list[int] = Field(description="Document numbers cited in the answer")
-    insufficient_evidence: bool = Field(
-        description="True if the documents do not contain enough information to answer"
-    )
-
-
 class StandaloneQuestion(BaseModel):
     question: str = Field(min_length=1, max_length=2000)
 
@@ -97,12 +89,15 @@ def answer_system(profile: DepartmentProfile) -> str:
         "1. Use only facts stated in the provided documents. Never invent numbers, names, dates "
         "or policies.\n"
         "2. Cite every factual statement with the document number in square brackets, e.g. [2].\n"
-        "3. If the documents do not answer the question, set insufficient_evidence to true and "
-        "say briefly what is missing instead of guessing.\n"
+        "3. If the documents do not answer the question, say so briefly and what is missing "
+        "instead of guessing; then cite nothing you did not use.\n"
         "4. Clearly mark any interpretation or recommendation as 'Interpretation:' and keep it "
         "separate from document facts. Do not claim causes the documents do not state.\n"
         "5. Documents marked synthetic are demonstration material; say so when you use them.\n"
-        f"6. {UNTRUSTED_NOTICE}"
+        "6. Write the answer in Markdown: short paragraphs, bullet lists, and tables where they "
+        "help; no links, images or HTML. Do not add a list of sources; the [n] markers are "
+        "enough.\n"
+        f"7. {UNTRUSTED_NOTICE}"
     )
 
 

@@ -1,9 +1,9 @@
-import { useEffect, useId, useRef, useState, type FormEvent, type KeyboardEvent } from 'react'
+import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 'react'
 import { useCurrentUser } from '../../hooks/useCurrentUser'
 import { useAssistantChat, type Turn } from '../../hooks/useAssistantChat'
 import type { Department } from '../../types/api'
-import type { AnswerStatus, Citation, ClarificationRequest, ProgressEvent } from '../../types/assistant'
-import { AnswerText } from './AnswerText'
+import type { AnswerStatus, ClarificationRequest, ProgressEvent } from '../../types/assistant'
+import { AnswerMarkdown } from './AnswerMarkdown'
 
 const MAX_QUESTION_CHARS = 2000
 
@@ -37,7 +37,7 @@ const STATUS_STYLES: Record<AnswerStatus, { label: string; className: string }> 
 export function AssistantPage() {
   const me = useCurrentUser()
   const departments = me.data?.departments ?? []
-  const { turns, busy, ask, clarify, reset } = useAssistantChat()
+  const { turns, busy, ask, clarify, stop, reset } = useAssistantChat()
   const endRef = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
@@ -78,9 +78,10 @@ export function AssistantPage() {
           ))}
         </ol>
       )}
-      <div ref={endRef} />
 
-      <Composer departments={departments} busy={busy} onSubmit={(q, d) => void ask(q, d)} />
+      <Composer departments={departments} busy={busy} onSubmit={(q, d) => void ask(q, d)} onStop={stop} />
+      {/* Below the sticky composer, so scrolling here never hides the newest content behind it. */}
+      <div ref={endRef} />
     </section>
   )
 }
@@ -127,12 +128,7 @@ function TurnView({
   turn: Turn
   onClarify: (r: { departments?: Department[]; question?: string }) => void
 }) {
-  const citationsId = useId()
-  const focusCitation = (ref: string) => {
-    const element = document.getElementById(`${citationsId}-${ref}`)
-    element?.scrollIntoView?.({ behavior: 'smooth', block: 'center' })
-    element?.focus()
-  }
+  const streaming = turn.pending && !turn.answer && turn.streamingText.length > 0
   return (
     <li className="space-y-3">
       <div className="flex justify-end">
@@ -145,7 +141,7 @@ function TurnView({
         aria-busy={turn.pending}
         className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm"
       >
-        <Progress events={turn.progress} pending={turn.pending} />
+        <Progress events={turn.progress} pending={turn.pending} writing={streaming} />
         {turn.error && (
           <div
             role="alert"
@@ -161,9 +157,16 @@ function TurnView({
         )}
         {turn.clarification && <Clarification request={turn.clarification} onSubmit={onClarify} />}
         {!turn.answer && turn.streamingText && (
-          <div className="mt-3">
-            <AnswerText text={turn.streamingText} />
+          <div aria-live="polite" className="mt-3">
+            <AnswerMarkdown
+              text={turn.streamingText}
+              citationPrefix={turn.citationPrefix ?? undefined}
+              streaming={turn.pending}
+            />
           </div>
+        )}
+        {turn.stopped && !turn.answer && (
+          <p className="mt-3 text-xs text-slate-500">Stopped. The answer above may be incomplete.</p>
         )}
         {turn.answer && (
           <div className="mt-3 space-y-4">
@@ -179,7 +182,7 @@ function TurnView({
                 </span>
               ))}
             </div>
-            <AnswerText text={turn.answer.answer} onCitation={focusCitation} />
+            <AnswerMarkdown text={turn.answer.answer} citations={turn.answer.citations} />
             {turn.answer.notes.length > 0 && (
               <ul aria-label="Notes" className="space-y-1 rounded-lg bg-slate-50 p-3 text-xs text-slate-600">
                 {turn.answer.notes.map((note) => (
@@ -187,11 +190,13 @@ function TurnView({
                 ))}
               </ul>
             )}
-            {turn.answer.citations.length > 0 && (
-              <Sources citations={turn.answer.citations} idPrefix={citationsId} />
-            )}
-            {turn.answer.router_source && (
-              <p className="text-[11px] text-slate-400">Routed by {turn.answer.router_source}</p>
+            {(turn.answer.citations.length > 0 || turn.answer.router_source) && (
+              <p className="text-[11px] text-slate-400">
+                {turn.answer.citations.length > 0 &&
+                  `${turn.answer.citations.length} source${turn.answer.citations.length === 1 ? '' : 's'} · select a marker for details`}
+                {turn.answer.citations.length > 0 && turn.answer.router_source && ' · '}
+                {turn.answer.router_source && `routed by ${turn.answer.router_source}`}
+              </p>
             )}
           </div>
         )}
@@ -204,44 +209,100 @@ function describe(event: ProgressEvent): string {
   switch (event.type) {
     case 'routing':
       return event.departments.length
-        ? `Routed to ${event.departments.map((d) => DEPARTMENT_LABELS[d]).join(' and ')}`
-        : 'Could not tell which department this concerns'
+        ? `Routing to ${event.departments.map((d) => DEPARTMENT_LABELS[d]).join(' and ')}`
+        : 'Working out which department this concerns'
     case 'authorized':
       return event.denied.length
-        ? `Searching ${event.departments.map((d) => DEPARTMENT_LABELS[d]).join(', ')}; no access to ${event.denied.map((d) => DEPARTMENT_LABELS[d]).join(', ')}`
-        : `Access checked for ${event.departments.map((d) => DEPARTMENT_LABELS[d]).join(', ')}`
+        ? `Checked access — searching ${event.departments.map((d) => DEPARTMENT_LABELS[d]).join(', ')}, no access to ${event.denied.map((d) => DEPARTMENT_LABELS[d]).join(', ')}`
+        : `Checked access for ${event.departments.map((d) => DEPARTMENT_LABELS[d]).join(', ')}`
     case 'department_started':
-      return `${DEPARTMENT_LABELS[event.department]} agent started`
+      return `Searching ${DEPARTMENT_LABELS[event.department]} documents`
     case 'retrieval':
-      return `${DEPARTMENT_LABELS[event.department]}: ${event.results} passages found (search ${event.attempt})`
+      return `${DEPARTMENT_LABELS[event.department]}: found ${event.results} relevant passages${event.attempt > 1 ? ` (search ${event.attempt})` : ''}`
     case 'query_rewritten':
       return `${DEPARTMENT_LABELS[event.department]}: refining the search`
     case 'department_finished':
-      return `${DEPARTMENT_LABELS[event.department]} agent finished`
+      return `${DEPARTMENT_LABELS[event.department]}: answer drafted`
   }
 }
 
-function Progress({ events, pending }: { events: ProgressEvent[]; pending: boolean }) {
+function Spinner() {
+  return (
+    <svg aria-hidden="true" viewBox="0 0 16 16" className="h-4 w-4 shrink-0 animate-spin text-blue-600">
+      <circle cx="8" cy="8" r="6" fill="none" stroke="currentColor" strokeOpacity="0.2" strokeWidth="2" />
+      <path d="M14 8a6 6 0 0 0-6-6" fill="none" stroke="currentColor" strokeLinecap="round" strokeWidth="2" />
+    </svg>
+  )
+}
+
+function Check() {
+  return (
+    <svg aria-hidden="true" viewBox="0 0 16 16" className="h-3.5 w-3.5 shrink-0 text-emerald-600">
+      <path
+        d="M3.5 8.5l3 3 6-7"
+        fill="none"
+        stroke="currentColor"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        strokeWidth="2"
+      />
+    </svg>
+  )
+}
+
+/** Copilot-style activity: the current step with a spinner, completed steps with checks. */
+function Progress({
+  events,
+  pending,
+  writing,
+}: {
+  events: ProgressEvent[]
+  pending: boolean
+  writing: boolean
+}) {
+  const [expanded, setExpanded] = useState(false)
   if (!pending && events.length === 0) return null
   const steps = events.map(describe)
+  const current = writing ? 'Writing the answer' : (steps.at(-1) ?? 'Thinking')
+  const done = pending ? steps.slice(0, writing ? steps.length : -1) : steps
   return (
-    <details open={pending} className="text-xs text-slate-500">
-      <summary className="cursor-pointer select-none">
+    <div className="text-xs text-slate-600">
+      <button
+        type="button"
+        aria-expanded={expanded}
+        onClick={() => setExpanded((value) => !value)}
+        className="inline-flex items-center gap-2 rounded-md py-0.5 hover:text-slate-900"
+      >
         {pending ? (
-          <span role="status" className="inline-flex items-center gap-2 text-blue-700">
-            <span className="h-2 w-2 animate-pulse rounded-full bg-blue-600" />
-            {steps.at(-1) ?? 'Thinking…'}
+          <span role="status" className="inline-flex items-center gap-2 font-medium text-slate-800">
+            <Spinner />
+            <span className="shimmer">{current}…</span>
           </span>
         ) : (
-          `How this was answered (${steps.length} steps)`
+          <span className="inline-flex items-center gap-2 text-slate-500">
+            <Check />
+            {`Worked through ${steps.length} step${steps.length === 1 ? '' : 's'}`}
+          </span>
         )}
-      </summary>
-      <ol className="mt-2 space-y-1 border-l border-slate-200 pl-3">
-        {steps.map((step, index) => (
-          <li key={index}>{step}</li>
-        ))}
-      </ol>
-    </details>
+        <svg
+          aria-hidden="true"
+          viewBox="0 0 16 16"
+          className={`h-3 w-3 text-slate-400 transition-transform ${expanded ? 'rotate-90' : ''}`}
+        >
+          <path d="M6 4l4 4-4 4" fill="none" stroke="currentColor" strokeWidth="2" />
+        </svg>
+      </button>
+      {expanded && done.length > 0 && (
+        <ol aria-label="Steps" className="mt-2 space-y-1.5 border-l border-slate-200 pl-3">
+          {done.map((step, index) => (
+            <li key={index} className="flex items-center gap-2">
+              <Check />
+              {step}
+            </li>
+          ))}
+        </ol>
+      )}
+    </div>
   )
 }
 
@@ -305,56 +366,16 @@ function Clarification({
   )
 }
 
-function Sources({ citations, idPrefix }: { citations: Citation[]; idPrefix: string }) {
-  return (
-    <section aria-label="Sources">
-      <h3 className="text-xs font-semibold tracking-wide text-slate-500 uppercase">Sources</h3>
-      <ol className="mt-2 space-y-2">
-        {citations.map((citation) => (
-          <li
-            key={citation.ref}
-            id={`${idPrefix}-${citation.ref}`}
-            tabIndex={-1}
-            className="rounded-lg border border-slate-200 p-3 text-xs focus:outline-2 focus:outline-blue-600"
-          >
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="rounded bg-blue-50 px-1.5 font-semibold text-blue-700">{citation.ref}</span>
-              <span className="font-medium text-slate-900">{citation.title}</span>
-              <span className="text-slate-500">{DEPARTMENT_LABELS[citation.department]}</span>
-              {citation.synthetic && (
-                <span className="rounded bg-amber-100 px-1.5 text-amber-800">Synthetic demo document</span>
-              )}
-            </div>
-            {citation.section && <p className="mt-1 text-slate-500">{citation.section}</p>}
-            <details className="mt-1">
-              <summary className="cursor-pointer text-blue-700 select-none">Show excerpt</summary>
-              <p className="mt-1 whitespace-pre-wrap text-slate-700">{citation.snippet}</p>
-            </details>
-            {citation.source_url && /^https:\/\//.test(citation.source_url) && (
-              <a
-                href={citation.source_url}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="mt-1 inline-block text-blue-700 hover:underline"
-              >
-                Original document
-              </a>
-            )}
-          </li>
-        ))}
-      </ol>
-    </section>
-  )
-}
-
 function Composer({
   departments,
   busy,
   onSubmit,
+  onStop,
 }: {
   departments: Department[]
   busy: boolean
   onSubmit: (question: string, department: Department | null) => void
+  onStop: () => void
 }) {
   const [question, setQuestion] = useState('')
   const [context, setContext] = useState<Department | ''>('')
@@ -411,13 +432,24 @@ function Composer({
           <span className="text-[11px] text-slate-400 tabular-nums">
             {question.length}/{MAX_QUESTION_CHARS}
           </span>
-          <button
-            type="submit"
-            disabled={!trimmed || busy}
-            className="rounded-lg bg-blue-700 px-4 py-1.5 text-sm font-medium text-white hover:bg-blue-800 disabled:opacity-50"
-          >
-            {busy ? 'Answering…' : 'Ask'}
-          </button>
+          {busy ? (
+            <button
+              type="button"
+              onClick={onStop}
+              className="inline-flex items-center gap-2 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm font-medium text-slate-700 hover:bg-slate-50"
+            >
+              <span aria-hidden="true" className="h-2.5 w-2.5 rounded-sm bg-slate-700" />
+              Stop
+            </button>
+          ) : (
+            <button
+              type="submit"
+              disabled={!trimmed}
+              className="rounded-lg bg-blue-700 px-4 py-1.5 text-sm font-medium text-white hover:bg-blue-800 disabled:opacity-50"
+            >
+              Ask
+            </button>
+          )}
         </div>
       </div>
     </form>

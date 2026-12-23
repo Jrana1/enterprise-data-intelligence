@@ -1,10 +1,12 @@
 # Agentic RAG assistant
 
 Status: implemented (backend, API and the frontend Assistant page `frontend/src/pages/Assistant`:
-streamed progress and answers, citation buttons and a sources list, clarification choices, error
-references). Text-to-SQL agents are not part of this step. Answer Markdown is rendered as React
-text (bold, italic, code, lists, headings, citation markers) — never HTML, links or images from
-model output; only `https://` source URLs from index metadata become links. Decisions:
+streamed progress with a step list, token-by-token answers with a Stop button, citation chips with
+a source popover, clarification choices, error references). Text-to-SQL agents are not part of this
+step. Answers are rendered as GitHub-flavoured Markdown with `react-markdown` + `remark-gfm`:
+raw HTML is skipped, images are dropped and model-written links are shown as plain text; only
+`https://` source URLs from index metadata become links. Answers contain no sources list — the
+citation chips carry the sources. Decisions:
 [ADR 0005](adr/0005-azure-ai-search-and-document-intelligence.md),
 [ADR 0006](adr/0006-langgraph-agentic-rag-orchestration.md).
 
@@ -64,7 +66,7 @@ flowchart LR
 | `<dept>.retrieve` | Department-scoped hybrid search; retries transient errors | embeddings |
 | `<dept>.grade` | Which retrieved documents are relevant, and are they sufficient | RAG model, structured |
 | `<dept>.rewrite` | New search query when evidence is insufficient | RAG model, structured |
-| `<dept>.generate` | Answer only from documents, `[n]` citations, `insufficient_evidence` flag | RAG model, structured |
+| `<dept>.generate` | Markdown answer only from documents with `[n]` citations; `answered` only if a valid citation remains, else `insufficient_evidence` | RAG model, streamed text |
 | `synthesize` | One department: its answer as-is. Several: combine (streamed), then drop unknown citation markers | answer model |
 
 ### LangGraph features in use
@@ -118,8 +120,9 @@ decisions and skip the routing progress event.
   never the subject or name. `EDI_LANGSMITH__CONTENT=metadata` hides inputs and outputs before
   upload; `full` uploads prompts, retrieved documents (including `hr:sensitive:read` documents),
   answers and model reasoning to LangSmith and is rejected at startup outside local/test.
-- `token` events stream the model's synthesis before citation cleanup; the `answer` event is
-  authoritative (unknown markers removed).
+- `token` events stream the department answer when exactly one department is authorized, or the
+  synthesis for multi-department questions, before citation cleanup; the `answer` event is
+  authoritative (unknown markers removed, refs prefixed per department).
 - Hardening backlog: disable Azure AI Search key authentication and use *Search Index Data
   Contributor* for ingestion, private networking, a shared rate limiter, and checkpoint retention
   for PostgreSQL.
@@ -140,7 +143,7 @@ Responses are Server-Sent Events by default (`?stream=false` returns the final e
 | Event | Data |
 |---|---|
 | `progress` | `{"type": "routing" \| "authorized" \| "department_started" \| "retrieval" \| "query_rewritten" \| "department_finished", ...}` |
-| `token` | `{"text": "..."}` — synthesised multi-department answer |
+| `token` | `{"text": "...", "citation_prefix": "H"?}` — streamed answer text; `citation_prefix` (single department) maps `[n]` to the final refs |
 | `clarification` | `{"message", "options": [{"value", "label"}], "suggested": [...]}` |
 | `answer` | `{"status", "answer", "citations": [{"ref", "chunk_id", "document_id", "title", "section", "department", "source_url", "synthetic", "snippet"}], "departments", "notes", "router_source"}` |
 | `error` | `{"code": "assistant_error", "message", "request_id"}` |
