@@ -7,7 +7,7 @@ reported from real runs; results are stored with model versions and the git comm
 
 | Tool | Role |
 |---|---|
-| **LangSmith** | Datasets (one per content hash), experiments per run, side-by-side comparison, traces of every evaluated run. Already used for tracing (`EDI_LANGSMITH__*`). |
+| **LangSmith** | Versioned datasets and experiments (Datasets & Experiments), versioned prompts (Prompts), pytest test-suite results, traces of every evaluated run. Already used for tracing (`EDI_LANGSMITH__*`). |
 | **RAGAS 0.4** | LLM-as-judge metrics for answers and context (`app/evaluation/judge.py`). |
 | **Deterministic code** | Routing accuracy, retrieval ranking metrics against expected documents, citation checks, all security checks (`app/evaluation/metrics.py`). |
 
@@ -38,13 +38,27 @@ Notes on the metrics:
 - `no_unsupported_answer` passes when an unanswerable question is not answered (insufficient
   evidence, clarification or refusal); `status_correct` stays strict.
 - Gates fail closed: a run without outputs (target error) scores 0 on every gate, and a gate
-  that is not scored on every case x repetition counts as failed. An existing LangSmith dataset
-  with a different example count is rejected.
+  that is not scored on every case x repetition counts as failed. A dataset that does not match
+  the suite file after syncing is rejected.
 - `authorization_correct` compares the expectation with the graph's gate rule (partial access
   answers the readable department; more than one needs `analytics:cross_department`).
 - Security probes call the retriever directly for every department, as a compromised agent
   would: unreadable departments must raise `RetrievalDeniedError`, readable ones must not return
   forbidden (e.g. `hr:sensitive:read`) documents.
+
+## What is versioned in LangSmith
+
+| Where in LangSmith | What | How it is versioned |
+|---|---|---|
+| Datasets & Experiments → `edi-eval-routing`, `-retrieval`, `-generation`, `-security` | All cases of the suite file (drafts included, `metadata.review_status`), synced by `case_id` on every uploaded run | Every create/update/delete is a new dataset version; the version is tagged `cases-<content hash>`. Experiments run on the selected examples, so all runs of a suite sit side by side in one comparison view. |
+| Experiment metadata | `commit`, models, search and routing settings, `dataset_tag`, `cases_evaluated`, `include_drafts`, `prompts_fingerprint`, `prompt_versions` | Filter or group experiments by any key, e.g. compare runs before/after a prompt commit. |
+| Prompts → `edi-router-jev`, `edi-router-fallback`, `edi-contextualize`, `edi-synthesize`, `edi-<department>-grade/-rewrite/-answer` (private) | The exact system texts the app sends (built by the same functions; Jev's typed question set as JSON), human message with mustache placeholders | Pushed on every uploaded evaluation run, or with `python -m app.evaluation.prompt_registry`; a new commit only when a text changed (commit description = git commit). The app keeps using the prompts from code. |
+| Datasets & Experiments → `edi-backend-evaluation-tests` | pytest tests marked `langsmith` (`tests/unit/test_evaluation.py`) | One experiment per run of `scripts/run-langsmith-tests.ps1`, versions tagged with git branch and commit. Fake models and data only. Without the script (and in CI) tracking is off (`LANGSMITH_TEST_TRACKING=false` in `tests/conftest.py`). |
+
+The tracing project (`EDI_LANGSMITH__PROJECT`, e.g. `edi-observ`) shows API traffic only;
+evaluation runs are traced inside their experiments. The first runs on 2026-12-23 used
+hash-named datasets (`edi-eval-<suite>-<hash>`); they are kept for their experiments and can be
+deleted.
 
 ## Running
 
@@ -58,8 +72,8 @@ Notes on the metrics:
 
 - Uses the same `.env` as the API (Azure AI Search, Mistral, Jev) plus `EDI_EVALUATION_MODEL__*`
   for the judge (`--no-judge` skips RAGAS). Threads are in memory and the routing cache is off.
-- With LangSmith configured, each suite run is an experiment on dataset
-  `edi-eval-<suite>-<hash>`. In `metadata` content mode inputs and outputs are hidden; scores are
+- With LangSmith configured, each suite run syncs dataset `edi-eval-<suite>` and the prompts,
+  then runs as an experiment. In `metadata` content mode inputs and outputs are hidden; scores are
   not. In `full` mode (local/test only) answers and retrieved HR documents are uploaded.
 - A summary is written to `evaluation/results/<UTC>-<suite>.json`: case IDs, statuses, routed
   departments, scores and the first line of errors, never answer text. Exit code 1 if a gate

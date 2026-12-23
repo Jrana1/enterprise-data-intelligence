@@ -1,3 +1,4 @@
+import os
 import time
 from collections.abc import Callable
 from types import SimpleNamespace
@@ -14,6 +15,11 @@ from app.security.auth import TokenVerifier
 
 ISSUER = "http://idp.test/realms/edi"
 AUDIENCE = "edi-api"
+
+# Tests marked `langsmith` are only logged to LangSmith when a key is set explicitly
+# (scripts/run-langsmith-tests.ps1); everywhere else, including CI, tracking stays off.
+if not os.environ.get("LANGSMITH_API_KEY"):
+    os.environ.setdefault("LANGSMITH_TEST_TRACKING", "false")
 
 
 class StaticJwks:
