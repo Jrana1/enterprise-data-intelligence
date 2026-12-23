@@ -153,6 +153,10 @@ class DocumentIntelligenceSettings(BaseModel):
     api_key: SecretStr | None = None
     model_id: str = "prebuilt-layout"
     timeout_seconds: float = Field(default=600.0, gt=0, le=3600)
+    # Free tier (F0): 2 pages and 4 MB (4194304) per request. With a page limit, PDFs are split:
+    # the first pages go to Document Intelligence, the rest to Docling. None = no limit (S0).
+    max_pages: int | None = Field(default=None, ge=1, le=2000)
+    max_request_bytes: int | None = Field(default=None, gt=0)
 
     @property
     def is_configured(self) -> bool:
@@ -164,6 +168,10 @@ class IngestionSettings(BaseModel):
     chunk_max_chars: int = Field(default=3500, ge=500, le=20_000)
     chunk_overlap_chars: int = Field(default=400, ge=0, le=5_000)
     embedding_batch_size: int = Field(default=32, ge=1, le=256)
+    # Docling (local extraction, optional install): OCR for scanned pages is slower but needed
+    # for image-only PDFs.
+    docling_ocr: bool = True
+    docling_timeout_seconds: float = Field(default=1800.0, gt=0, le=14_400)
 
     @model_validator(mode="after")
     def _overlap_smaller_than_chunk(self) -> Self:

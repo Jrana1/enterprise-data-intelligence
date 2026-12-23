@@ -17,7 +17,8 @@ flowchart LR
   retr -->|hybrid + ACL pre-filter| search[(Azure AI Search)]
   agents -->|grade / rewrite / answer| mistral[[Mistral chat]]
   graph --> ckpt[(Checkpointer + store: memory or PostgreSQL)]
-  ingest[ingest_corpus CLI] -->|PDF/Office/HTML/images| di[[Azure Document Intelligence]]
+  ingest[ingest_corpus CLI] -->|pages 1-2, images| di[[Azure Document Intelligence]]
+  ingest -->|pages 3+, Office/HTML| docling[[Docling - local]]
   ingest --> emb
   ingest -->|admin credentials| search
 ```
@@ -148,12 +149,30 @@ curl.exe -N -X POST http://localhost:8000/api/v1/assistant/conversations/demo-00
 `python -m app.rag.ingestion.ingest_corpus <corpus>` (from `backend/`) reads
 `<corpus>/metadata/*.json` (`document_id`, `title`, `department`, `required_permission`, `file`,
 `source_url`, `licence`, `synthetic`), validates each file by extension and content (PDF, Office
-without macros, HTML, images, Markdown/text), extracts Markdown (Document Intelligence or local),
-removes front matter, chunks by headings (tables kept whole or split by rows with the header
-repeated, SEC `PART`/`ITEM` lines treated as headings), embeds `title | section + content` and
-replaces the document's chunks in the index (deterministic chunk IDs). `--dry-run` stops before
-embedding; `--recreate-index` rebuilds the index. Metadata whose permission does not belong to
-the department is rejected.
+without macros, HTML, images, Markdown/text), extracts Markdown, removes front matter, chunks by
+headings (tables kept whole or split by rows with the header repeated, SEC `PART`/`ITEM` lines
+treated as headings), embeds `title | section + content` and replaces the document's chunks in
+the index (deterministic chunk IDs). `--dry-run` stops before embedding; `--local-only` checks
+only Markdown/text; `--recreate-index` rebuilds the index. Metadata whose permission does not
+belong to the department is rejected.
+
+### Extraction (`RoutingExtractor`)
+
+| File | Document Intelligence page-limited (F0: `MAX_PAGES=2`, `MAX_REQUEST_BYTES=4194304`) | DI without limits (S0) | DI not configured |
+|---|---|---|---|
+| Markdown / text | local | local | local |
+| PDF ≤ 2 pages | DI | DI | Docling |
+| PDF > 2 pages | pages 1–2 as a new small PDF → DI; pages 3+ → Docling; Markdown joined | DI | Docling |
+| PDF whose first pages exceed 4 MB | Docling | Docling if > limit | Docling |
+| Images | DI (≤ 4 MB) | DI | Docling |
+| DOCX / PPTX / XLSX / HTML | Docling (F0 would truncate them) | DI | Docling |
+
+The extractor actually used is recorded per document (e.g.
+`document-intelligence:prebuilt-layout[1-2]+docling[3-]`). Docling runs locally (optional install
+`pip install -e ".[ingestion]"`: Docling, PyTorch CPU, ONNX Runtime for RapidOCR); models are
+downloaded from Hugging Face on first use, remote services are disabled. A table or paragraph
+that spans pages 2 and 3 is extracted in two parts by different engines, so it may be split into
+two chunks.
 
 ## Configuration
 
@@ -163,7 +182,8 @@ the department is rejected.
 | `EDI_RAG_MODEL__*`, `EDI_ANSWER_MODEL__*` | Mistral chat models for agents and synthesis |
 | `EDI_EMBEDDING_MODEL__*` | `mistral` / `mistral-embed` / `DIMENSIONS=1024` |
 | `EDI_SEARCH__ENDPOINT`, `__API_KEY`, `__INDEX_NAME`, `__TOP_K`, `__VECTOR_K`, `__SEMANTIC_CONFIGURATION` | Azure AI Search; no key = Entra ID (`DefaultAzureCredential`) |
-| `EDI_DOCUMENT_INTELLIGENCE__ENDPOINT`, `__API_KEY`, `__MODEL_ID` | Ingestion only |
+| `EDI_DOCUMENT_INTELLIGENCE__ENDPOINT`, `__API_KEY`, `__MODEL_ID`, `__MAX_PAGES`, `__MAX_REQUEST_BYTES` | Ingestion only; page/size limits for the F0 tier |
+| `EDI_INGESTION__DOCLING_OCR`, `__DOCLING_TIMEOUT_SECONDS` | Docling OCR for scanned pages; per-document time limit |
 | `EDI_INGESTION__CHUNK_MAX_CHARS`, `__CHUNK_OVERLAP_CHARS`, `__MAX_FILE_BYTES`, `__EMBEDDING_BATCH_SIZE` | Chunking and batching |
 | `EDI_ASSISTANT__CHECKPOINTER` (`memory` / `postgres`), `__DEPARTMENT_THRESHOLD`, `__MAX_RETRIEVAL_ATTEMPTS`, `__HISTORY_TURNS`, `__MAX_QUESTION_CHARS`, `__RECURSION_LIMIT` | Orchestrator behaviour; `postgres` requires `EDI_DATABASE__POSTGRES_DSN` |
 | `EDI_ASSISTANT__ROUTING_CACHE_SECONDS`, `__ROUTING_CACHE_SIZE` | Cache of successful Jev decisions (0 = off) |

@@ -77,13 +77,19 @@ and, for routing, a TypeSafe (Jev) key. See [agentic-rag.md](../architecture/age
 3. Optional persistent conversations: `docker compose up -d postgres`, then set
    `EDI_DATABASE__POSTGRES_DSN=postgresql+psycopg://edi:<password>@localhost:5432/edi` and
    `EDI_ASSISTANT__CHECKPOINTER=postgres` (tables are created on startup).
-4. Download and ingest documents (from `backend/`):
+4. Install the local extractor (Docling, once; a few GB including PyTorch and models) and ingest
+   documents (from `backend/`):
    ```powershell
+   .\.venv\Scripts\python.exe -m pip install -e ".[dev,ingestion]"
    .\.venv\Scripts\python.exe ..\knowledge_base\scripts\download_public_corpus.py --sec-contact you@example.com
    .\.venv\Scripts\python.exe -m app.rag.ingestion.convert_html_corpus ..\knowledge_base\public_corpus\downloads
    .\.venv\Scripts\python.exe -m app.rag.ingestion.ingest_corpus ..\knowledge_base\public_corpus\downloads --dry-run
    .\.venv\Scripts\python.exe -m app.rag.ingestion.ingest_corpus ..\knowledge_base\public_corpus\downloads
    ```
+   With the free Document Intelligence tier keep `EDI_DOCUMENT_INTELLIGENCE__MAX_PAGES=2` and
+   `__MAX_REQUEST_BYTES=4194304` (as in `.env.example`): pages 1–2 go to Document Intelligence,
+   the rest to Docling. Docling on CPU takes roughly 10–30 s per page range for the first
+   document (model loading) and less afterwards; long PDFs take minutes.
 5. Start the backend (section 3). The log line `Assistant ready` confirms the configuration;
    `Assistant disabled: <reason>` names what is missing, and the endpoints answer 503.
 

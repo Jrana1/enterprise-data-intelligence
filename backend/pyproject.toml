@@ -32,9 +32,15 @@ dependencies = [
   "azure-search-documents>=12.1",
   "azure-ai-documentintelligence>=1.0.2",
   "azure-identity>=1.27",
+  "pypdf>=6.0",
 ]
 
 [project.optional-dependencies]
+# Local document extraction for offline ingestion (pulls in PyTorch; not needed by the API).
+ingestion = [
+  "docling>=2.60",
+  "onnxruntime>=1.20",
+]
 dev = [
   "pytest>=8.3",
   "pytest-asyncio>=0.24",
