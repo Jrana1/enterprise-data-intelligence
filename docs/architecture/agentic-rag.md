@@ -1,7 +1,11 @@
 # Agentic RAG assistant
 
-Status: implemented (backend + API). Text-to-SQL agents and the frontend Assistant page are
-not part of this step. Decisions: [ADR 0005](adr/0005-azure-ai-search-and-document-intelligence.md),
+Status: implemented (backend, API and the frontend Assistant page `frontend/src/pages/Assistant`:
+streamed progress and answers, citation buttons and a sources list, clarification choices, error
+references). Text-to-SQL agents are not part of this step. Answer Markdown is rendered as React
+text (bold, italic, code, lists, headings, citation markers) — never HTML, links or images from
+model output; only `https://` source URLs from index metadata become links. Decisions:
+[ADR 0005](adr/0005-azure-ai-search-and-document-intelligence.md),
 [ADR 0006](adr/0006-langgraph-agentic-rag-orchestration.md).
 
 ## Components

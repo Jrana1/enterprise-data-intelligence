@@ -34,6 +34,15 @@ export function buildUrl(baseUrl: string, path: string, params?: QueryParams): s
   return `${baseUrl}${path}${query ? `?${query}` : ''}`
 }
 
+/** Maps a non-OK response to ApiError, using the backend error envelope when present. */
+export async function toApiError(response: Response): Promise<ApiError> {
+  const body: unknown = await response.json().catch(() => null)
+  if (isApiErrorBody(body)) {
+    return new ApiError(response.status, body.error.code, body.error.message, body.error.request_id)
+  }
+  return new ApiError(response.status, `http_${response.status}`, response.statusText, null)
+}
+
 /** GET JSON from the API. `accessToken` is null only in local development sign-in mode. */
 export async function apiGet<T>(
   baseUrl: string,
@@ -45,12 +54,6 @@ export async function apiGet<T>(
   const headers: Record<string, string> = { Accept: 'application/json' }
   if (accessToken) headers.Authorization = `Bearer ${accessToken}`
   const response = await fetch(buildUrl(baseUrl, path, params), { headers, signal })
-  if (!response.ok) {
-    const body: unknown = await response.json().catch(() => null)
-    if (isApiErrorBody(body)) {
-      throw new ApiError(response.status, body.error.code, body.error.message, body.error.request_id)
-    }
-    throw new ApiError(response.status, `http_${response.status}`, response.statusText, null)
-  }
+  if (!response.ok) throw await toApiError(response)
   return (await response.json()) as T
 }
