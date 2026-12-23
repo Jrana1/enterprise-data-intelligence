@@ -10,6 +10,8 @@ from langgraph.types import Command
 
 from app.agents.shared.context import AgentContext, AgentServices
 from app.agents.shared.llm import visible_text
+from app.agents.shared.rag_agent import DEPARTMENT_ANSWER_TAG
+from app.agents.shared.schemas import CITATION_PREFIX
 from app.observability.langsmith import LangSmithTracing
 from app.orchestration.graph import (
     FINAL_ANSWER_TAG,
@@ -132,6 +134,7 @@ class AssistantService:
         request_id: str | None,
     ) -> AsyncIterator[AssistantEvent]:
         config = self._config(principal, conversation_id)
+        stream = _TokenFilter()
         async for part in self.graph.astream(
             graph_input,
             self._run_config(principal, conversation_id, request_id),
@@ -140,7 +143,7 @@ class AssistantService:
             subgraphs=True,
             version="v2",
         ):
-            event = _to_event(part)
+            event = stream.to_event(part)
             if event is not None:
                 yield event
         snapshot = await self.graph.aget_state(config)
@@ -152,15 +155,43 @@ class AssistantService:
             yield {"event": "answer", "data": final.model_dump(mode="json")}
 
 
-def _to_event(part: Any) -> AssistantEvent | None:
-    mode = part.get("type")
-    data = part.get("data")
-    if mode == "custom" and isinstance(data, dict):
-        return {"event": "progress", "data": data}
-    if mode == "messages":
+class _TokenFilter:
+    """Turns graph stream parts into API events and decides which model tokens are shown.
+
+    Shown: the combined (multi-department) answer, and a department agent's answer when it is
+    the only authorized department. Parallel department answers would interleave, so they are
+    not streamed. Only visible text is forwarded, never model reasoning.
+    """
+
+    def __init__(self) -> None:
+        self._single_department: Department | None = None
+
+    def to_event(self, part: Any) -> AssistantEvent | None:
+        mode = part.get("type")
+        data = part.get("data")
+        if mode == "custom" and isinstance(data, dict):
+            if data.get("type") == "authorized":
+                departments = data.get("departments") or []
+                self._single_department = (
+                    Department(departments[0]) if len(departments) == 1 else None
+                )
+            return {"event": "progress", "data": data}
+        if mode != "messages":
+            return None
         message, metadata = data
         tags = metadata.get("tags") or []
         text = visible_text(getattr(message, "content", ""))
-        if FINAL_ANSWER_TAG in tags and text:
+        if not text:
+            return None
+        if FINAL_ANSWER_TAG in tags:
             return {"event": "token", "data": {"text": text}}
-    return None
+        department = self._single_department
+        if (
+            department is not None
+            and DEPARTMENT_ANSWER_TAG in tags
+            and f"department:{department.value}" in tags
+        ):
+            # Department answers cite documents as [n]; the prefix lets the client show [H1].
+            prefix = CITATION_PREFIX[department]
+            return {"event": "token", "data": {"text": text, "citation_prefix": prefix}}
+        return None

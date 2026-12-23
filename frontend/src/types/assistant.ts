@@ -57,7 +57,7 @@ export interface StreamErrorEvent {
 /** Server-Sent Events emitted by POST /api/v1/assistant/conversations/{id}/... */
 export type AssistantEvent =
   | { event: 'progress'; data: ProgressEvent }
-  | { event: 'token'; data: { text: string } }
+  | { event: 'token'; data: { text: string; citation_prefix?: string } }
   | { event: 'clarification'; data: ClarificationRequest }
   | { event: 'answer'; data: FinalAnswer }
   | { event: 'error'; data: StreamErrorEvent }

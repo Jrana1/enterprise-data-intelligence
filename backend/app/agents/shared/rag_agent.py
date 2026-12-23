@@ -28,9 +28,9 @@ from langgraph.types import RetryPolicy
 from pydantic import ValidationError
 
 from app.agents.shared.context import AgentContext
+from app.agents.shared.llm import visible_text
 from app.agents.shared.prompts import (
     DepartmentProfile,
-    GroundedAnswer,
     RelevanceGrade,
     RewrittenQuery,
     answer_system,
@@ -52,6 +52,8 @@ from app.security.permissions import Department
 _MARKER = re.compile(r"\[(\d{1,3})\]")
 _MAX_CONTEXT_CHUNKS = 8
 MAX_QUERY_CHARS = 300
+# Tags the department's answer generation so the API can stream it (single-department runs).
+DEPARTMENT_ANSWER_TAG = "department_answer"
 logger = logging.getLogger(__name__)
 
 
@@ -192,8 +194,12 @@ def build_department_agent(profile: DepartmentProfile) -> DepartmentAgentGraph:
                 queries=queries,
             )
         else:
-            model = runtime.context.services.rag_model.with_structured_output(GroundedAnswer)
-            raw = await model.ainvoke(
+            # Plain text (not structured output) so the answer can be streamed token by token;
+            # citations and the evidence status are derived from the [n] markers in code.
+            model = runtime.context.services.rag_model.with_config(
+                tags=[DEPARTMENT_ANSWER_TAG, f"department:{department.value}"]
+            )
+            message = await model.ainvoke(
                 [
                     SystemMessage(answer_system(profile)),
                     HumanMessage(
@@ -201,10 +207,8 @@ def build_department_agent(profile: DepartmentProfile) -> DepartmentAgentGraph:
                     ),
                 ]
             )
-            grounded = (
-                raw if isinstance(raw, GroundedAnswer) else GroundedAnswer.model_validate(raw)
-            )
-            result = build_result(department, grounded, relevant, attempts, queries)
+            text = visible_text(message.content)
+            result = build_result(department, text, relevant, attempts, queries)
         get_stream_writer()(
             {
                 "type": "department_finished",
@@ -238,29 +242,25 @@ def build_department_agent(profile: DepartmentProfile) -> DepartmentAgentGraph:
 
 def build_result(
     department: Department,
-    grounded: GroundedAnswer,
+    text: str,
     chunks: Sequence[RetrievedChunk],
     attempts: int,
     queries: list[str],
 ) -> DepartmentResult:
-    """Keep only citations of documents that were provided; rewrite [n] to department refs."""
+    """Keep only citations of documents that were provided; rewrite [n] to department refs.
+
+    The answer counts as answered only if at least one valid citation remains.
+    """
     prefix = CITATION_PREFIX[department]
-    used = sorted(
-        {int(n) for n in _MARKER.findall(grounded.answer) if 1 <= int(n) <= len(chunks)}
-        | {n for n in grounded.citations if 1 <= n <= len(chunks)}
-    )
+    used = sorted({int(n) for n in _MARKER.findall(text) if 1 <= int(n) <= len(chunks)})
 
     def replace(match: re.Match[str]) -> str:
         number = int(match.group(1))
         return f"[{prefix}{number}]" if 1 <= number <= len(chunks) else ""
 
-    answer = _MARKER.sub(replace, grounded.answer).strip()
+    answer = _MARKER.sub(replace, text).strip()
     citations = [_citation(f"{prefix}{n}", chunks[n - 1]) for n in used]
-    status = (
-        AgentStatus.ANSWERED
-        if citations and not grounded.insufficient_evidence
-        else AgentStatus.INSUFFICIENT_EVIDENCE
-    )
+    status = AgentStatus.ANSWERED if citations else AgentStatus.INSUFFICIENT_EVIDENCE
     return DepartmentResult(
         department=department,
         status=status,

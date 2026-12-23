@@ -21,7 +21,6 @@ from app.agents.routing.contracts import (
 )
 from app.agents.shared.context import AgentServices
 from app.agents.shared.prompts import (
-    GroundedAnswer,
     RelevanceGrade,
     RewrittenQuery,
     StandaloneQuestion,
@@ -34,14 +33,17 @@ from app.rag.models import Chunk, RetrievedChunk
 from app.security.permissions import Department, Permission, Principal
 
 Responder = Callable[[type[BaseModel], list[BaseMessage]], BaseModel]
+TextResponder = Callable[[list[BaseMessage]], str]
 
 
 class FakeChatModel(BaseChatModel):
-    """Plain calls return `text`; structured calls are answered by `responder`."""
+    """Plain calls return `text` (or `_text_responder(messages)`); structured calls are
+    answered by `responder`."""
 
     text: str = "combined answer"
     blocks: list[dict[str, Any]] | None = None
     _responder: Responder | None = PrivateAttr(default=None)
+    _text_responder: TextResponder | None = PrivateAttr(default=None)
     _calls: list[str] = PrivateAttr(default_factory=list)
 
     @property
@@ -51,6 +53,8 @@ class FakeChatModel(BaseChatModel):
     def _generate(self, messages: Any, stop: Any = None, run_manager: Any = None, **_: Any) -> Any:
         self._calls.append("text")
         content: Any = self.blocks if self.blocks is not None else self.text
+        if self._text_responder is not None:
+            content = self._text_responder(list(messages))
         return ChatResult(generations=[ChatGeneration(message=AIMessage(content=content))])
 
     def with_structured_output(self, schema: Any, **_: Any) -> Any:  # type: ignore[override]
@@ -66,10 +70,23 @@ class FakeChatModel(BaseChatModel):
         return self._calls
 
 
-def make_model(responder: Responder | None = None, text: str = "combined answer") -> FakeChatModel:
+def make_model(
+    responder: Responder | None = None,
+    text: str = "combined answer",
+    text_responder: TextResponder | None = None,
+) -> FakeChatModel:
     model = FakeChatModel(text=text)
     model._responder = responder
+    model._text_responder = text_responder
     return model
+
+
+DEPARTMENT_ANSWER = "Answer from the policy [1]."
+
+
+def rag(text: str = DEPARTMENT_ANSWER, **kwargs: Any) -> FakeChatModel:
+    """RAG model: structured grading/rewriting plus a plain-text department answer."""
+    return make_model(kwargs.pop("responder", default_responder), text=text, **kwargs)
 
 
 class StubRouter:
@@ -144,10 +161,6 @@ class StubRetriever:
 def default_responder(schema: type[BaseModel], messages: list[BaseMessage]) -> BaseModel:
     if schema is RelevanceGrade:
         return RelevanceGrade(relevant_documents=[1], sufficient=True)
-    if schema is GroundedAnswer:
-        return GroundedAnswer(
-            answer="Answer from the policy [1].", citations=[1], insufficient_evidence=False
-        )
     if schema is RewrittenQuery:
         return RewrittenQuery(query="better query")
     if schema is StandaloneQuestion:
@@ -172,7 +185,7 @@ def make_service(
     **settings: Any,
 ) -> tuple[AssistantService, StubRetriever, FakeChatModel, FakeChatModel]:
     retriever = retriever or StubRetriever()
-    rag_model = rag_model or make_model(default_responder)
+    rag_model = rag_model or rag()
     answer_model = answer_model or make_model(default_responder)
     services = AgentServices(
         router=router,
@@ -283,7 +296,7 @@ async def test_insufficient_results_trigger_query_rewrite_and_second_retrieval()
         return default_responder(schema, messages)
 
     service, retriever, rag_model, _ = make_service(
-        StubRouter({Department.HR}), rag_model=make_model(responder)
+        StubRouter({Department.HR}), rag_model=rag(responder=responder)
     )
 
     events = await collect(service.ask(PRINCIPALS["hr"], "c1", "leave?"))
@@ -294,7 +307,7 @@ async def test_insufficient_results_trigger_query_rewrite_and_second_retrieval()
         "RelevanceGrade",
         "RewrittenQuery",
         "RelevanceGrade",
-        "GroundedAnswer",
+        "text",
     ]
     assert [p["attempt"] for p in progress(events, "retrieval")] == [1, 2]
 
@@ -306,7 +319,7 @@ async def test_retrieval_attempts_are_bounded() -> None:
         return default_responder(schema, messages)
 
     service, retriever, _, _ = make_service(
-        StubRouter({Department.HR}), rag_model=make_model(responder), max_retrieval_attempts=3
+        StubRouter({Department.HR}), rag_model=rag(responder=responder), max_retrieval_attempts=3
     )
 
     final = final_of(await collect(service.ask(PRINCIPALS["hr"], "c1", "unknown topic")))
@@ -317,12 +330,7 @@ async def test_retrieval_attempts_are_bounded() -> None:
 
 
 async def test_invented_citations_are_removed() -> None:
-    def responder(schema: type[BaseModel], messages: list[BaseMessage]) -> BaseModel:
-        if schema is GroundedAnswer:
-            return GroundedAnswer(answer="Claim [7].", citations=[5], insufficient_evidence=False)
-        return default_responder(schema, messages)
-
-    service, _, _, _ = make_service(StubRouter({Department.HR}), rag_model=make_model(responder))
+    service, _, _, _ = make_service(StubRouter({Department.HR}), rag_model=rag("Claim [7]."))
 
     final = final_of(await collect(service.ask(PRINCIPALS["hr"], "c1", "q")))
 
@@ -489,7 +497,7 @@ async def test_in_memory_conversations_are_bounded() -> None:
     services = AgentServices(
         router=StubRouter({Department.HR}),
         retriever=StubRetriever(),
-        rag_model=make_model(default_responder),
+        rag_model=rag(),
         answer_model=make_model(default_responder),
         settings=AssistantSettings(),
     )
@@ -554,23 +562,25 @@ async def test_tracing_metadata_is_pseudonymous() -> None:
     assert "henry" not in str(tracing.metadata)
 
 
-async def test_partial_answers_keep_their_valid_citations() -> None:
-    def responder(schema: type[BaseModel], messages: list[BaseMessage]) -> BaseModel:
-        if schema is GroundedAnswer:
-            return GroundedAnswer(
-                answer="It is 1 to 9 months [1]; the country list is missing.",
-                citations=[1],
-                insufficient_evidence=True,
-            )
-        return default_responder(schema, messages)
-
-    service, _, _, _ = make_service(StubRouter({Department.HR}), rag_model=make_model(responder))
+async def test_answers_that_state_gaps_keep_their_valid_citations() -> None:
+    model = rag("It is 1 to 9 months [1]; the country list is missing.")
+    service, _, _, _ = make_service(StubRouter({Department.HR}), rag_model=model)
 
     final = final_of(await collect(service.ask(PRINCIPALS["hr"], "c1", "Probation?")))
 
-    assert final["status"] == "insufficient_evidence"
+    assert final["status"] == "answered"
     assert final["answer"] == "It is 1 to 9 months [H1]; the country list is missing."
     assert [c["chunk_id"] for c in final["citations"]] == ["hr-0"]
+
+
+async def test_department_answer_without_citations_is_insufficient_evidence() -> None:
+    model = rag("The documents do not cover this.")
+    service, _, _, _ = make_service(StubRouter({Department.HR}), rag_model=model)
+
+    final = final_of(await collect(service.ask(PRINCIPALS["hr"], "c1", "Pensions?")))
+
+    assert final["status"] == "insufficient_evidence"
+    assert final["citations"] == []
 
 
 async def test_long_rewritten_query_is_clamped_instead_of_failing() -> None:
@@ -584,7 +594,7 @@ async def test_long_rewritten_query_is_clamped_instead_of_failing() -> None:
         return default_responder(schema, messages)
 
     service, retriever, _, _ = make_service(
-        StubRouter({Department.HR}), rag_model=make_model(responder)
+        StubRouter({Department.HR}), rag_model=rag(responder=responder)
     )
 
     final = final_of(await collect(service.ask(PRINCIPALS["hr"], "c1", "probation?")))
@@ -600,7 +610,7 @@ async def test_invalid_relevance_grade_falls_back_to_top_results() -> None:
             raise OutputParserException("not JSON")
         return default_responder(schema, messages)
 
-    service, _, _, _ = make_service(StubRouter({Department.HR}), rag_model=make_model(responder))
+    service, _, _, _ = make_service(StubRouter({Department.HR}), rag_model=rag(responder=responder))
 
     final = final_of(await collect(service.ask(PRINCIPALS["hr"], "c1", "leave?")))
 
@@ -608,17 +618,18 @@ async def test_invalid_relevance_grade_falls_back_to_top_results() -> None:
     assert [c["chunk_id"] for c in final["citations"]] == ["hr-0"]
 
 
+def _capture_answer_prompts(prompts: list[str]) -> TextResponder:
+    def respond(messages: list[BaseMessage]) -> str:
+        prompts.append(str(messages[-1].content))
+        return DEPARTMENT_ANSWER
+
+    return respond
+
+
 async def test_multi_department_agents_are_scoped_to_their_part() -> None:
     prompts: list[str] = []
-
-    def responder(schema: type[BaseModel], messages: list[BaseMessage]) -> BaseModel:
-        if schema is GroundedAnswer:
-            prompts.append(str(messages[-1].content))
-        return default_responder(schema, messages)
-
-    service, _, _, _ = make_service(
-        StubRouter({Department.SALES, Department.HR}), rag_model=make_model(responder)
-    )
+    model = rag(text_responder=_capture_answer_prompts(prompts))
+    service, _, _, _ = make_service(StubRouter({Department.SALES, Department.HR}), rag_model=model)
 
     await collect(service.ask(PRINCIPALS["exec"], "c1", "Compare"))
 
@@ -628,13 +639,8 @@ async def test_multi_department_agents_are_scoped_to_their_part() -> None:
 
 async def test_single_department_prompt_is_not_scoped() -> None:
     prompts: list[str] = []
-
-    def responder(schema: type[BaseModel], messages: list[BaseMessage]) -> BaseModel:
-        if schema is GroundedAnswer:
-            prompts.append(str(messages[-1].content))
-        return default_responder(schema, messages)
-
-    service, _, _, _ = make_service(StubRouter({Department.HR}), rag_model=make_model(responder))
+    model = rag(text_responder=_capture_answer_prompts(prompts))
+    service, _, _, _ = make_service(StubRouter({Department.HR}), rag_model=model)
 
     await collect(service.ask(PRINCIPALS["hr"], "c1", "Leave?"))
 
@@ -642,23 +648,46 @@ async def test_single_department_prompt_is_not_scoped() -> None:
 
 
 async def test_multi_department_partial_evidence_is_still_combined() -> None:
-    def responder(schema: type[BaseModel], messages: list[BaseMessage]) -> BaseModel:
-        if schema is GroundedAnswer:
-            return GroundedAnswer(answer="Part [1].", citations=[1], insufficient_evidence=True)
-        return default_responder(schema, messages)
+    def respond(messages: list[BaseMessage]) -> str:
+        sales = "Sales part" in str(messages[-1].content)
+        return "Part [1]." if sales else "Nothing in the HR documents."
 
     answer_model = make_model(default_responder, text="Combined [S1] and [H1].")
     service, _, _, _ = make_service(
         StubRouter({Department.SALES, Department.HR}),
-        rag_model=make_model(responder),
+        rag_model=rag(text_responder=respond),
         answer_model=answer_model,
     )
 
     final = final_of(await collect(service.ask(PRINCIPALS["exec"], "c1", "Compare")))
 
     assert final["status"] == "partial"
-    assert final["answer"] == "Combined [S1] and [H1]."
+    # [H1] is removed: the HR agent cited nothing.
+    assert final["answer"] == "Combined [S1] and ."
+    assert [c["ref"] for c in final["citations"]] == ["S1"]
     assert answer_model.calls == ["text"]
+
+
+async def test_single_department_answer_is_streamed_with_citation_prefix() -> None:
+    service, _, _, _ = make_service(StubRouter({Department.HR}))
+
+    events = await collect(service.ask(PRINCIPALS["hr"], "c1", "Leave?"))
+
+    tokens = [e["data"] for e in events if e["event"] == "token"]
+    assert tokens == [{"text": DEPARTMENT_ANSWER, "citation_prefix": "H"}]
+    assert final_of(events)["answer"] == "Answer from the policy [H1]."
+
+
+async def test_parallel_department_answers_are_not_streamed_only_the_combined_one() -> None:
+    answer_model = make_model(default_responder, text="Combined [S1] and [H1].")
+    service, _, _, _ = make_service(
+        StubRouter({Department.SALES, Department.HR}), answer_model=answer_model
+    )
+
+    events = await collect(service.ask(PRINCIPALS["exec"], "c1", "Compare"))
+
+    tokens = [e["data"] for e in events if e["event"] == "token"]
+    assert tokens == [{"text": "Combined [S1] and [H1]."}]
 
 
 class _UncertainCapabilityRouter(StubRouter):
