@@ -9,6 +9,18 @@ export function jsonResponse(body: unknown, status = 200) {
   return new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } })
 }
 
+/** A streamed `text/event-stream` response; each chunk is delivered separately. */
+export function sseResponse(chunks: string[], status = 200) {
+  const encoder = new TextEncoder()
+  const stream = new ReadableStream<Uint8Array>({
+    start(controller) {
+      for (const chunk of chunks) controller.enqueue(encoder.encode(chunk))
+      controller.close()
+    },
+  })
+  return new Response(stream, { status, headers: { 'Content-Type': 'text/event-stream' } })
+}
+
 /** Stubs fetch: the first route whose fragment occurs in the URL answers; unknown URLs return 404. */
 export function mockApi(routes: Record<string, () => Response>) {
   const fetchMock = vi.fn((input: string, _init?: RequestInit) => {
