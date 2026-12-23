@@ -201,6 +201,28 @@ class IngestionSettings(BaseModel):
         return self
 
 
+class TextToSqlSettings(BaseModel):
+    """Text-to-SQL agents (department catalogs, agent memory, validation and execution)."""
+
+    # Azure AI Search index of the SQL agent memory (DDL, documentation, question-SQL pairs);
+    # uses the EDI_SEARCH__ endpoint and credentials.
+    memory_index: str = Field(default="edi-sql-memory", pattern=r"^[a-z0-9][a-z0-9-]{1,126}$")
+    examples_k: int = Field(default=5, ge=0, le=20)
+    tables_k: int = Field(default=8, ge=1, le=30)
+    documentation_k: int = Field(default=6, ge=0, le=20)
+    # Rows returned to the agent and the user (also capped by EDI_DATABASE__MAX_RESULT_ROWS).
+    max_result_rows: int = Field(default=500, ge=1, le=100_000)
+    # Rows shown to the model for summarizing; all rows go to the user.
+    rows_for_model: int = Field(default=30, ge=1, le=200)
+    # Generation attempts per question, including corrections after validation/database errors.
+    max_attempts: int = Field(default=3, ge=1, le=5)
+    # Successful queries are stored as *pending* memory and used only after review.
+    save_pending: bool = True
+    # Database user the generated SQL runs as (EXECUTE AS USER ... / REVERT), e.g. edi_reader on a
+    # local server where the connection itself has more rights. None = the connection's user.
+    execute_as_user: str | None = Field(default=None, pattern=r"^[A-Za-z_][A-Za-z0-9_]{0,127}$")
+
+
 class CheckpointerKind(StrEnum):
     MEMORY = "memory"
     POSTGRES = "postgres"
@@ -252,6 +274,7 @@ class Settings(BaseSettings):
     )
     ingestion: IngestionSettings = Field(default_factory=IngestionSettings)
     assistant: AssistantSettings = Field(default_factory=AssistantSettings)
+    text_to_sql: TextToSqlSettings = Field(default_factory=TextToSqlSettings)
 
     router_model: RouterModelSettings = Field(default_factory=RouterModelSettings)
     sql_model: GenerativeModelSettings = Field(default_factory=GenerativeModelSettings)
