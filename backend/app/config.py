@@ -258,6 +258,9 @@ class Settings(BaseSettings):
     rag_model: GenerativeModelSettings = Field(default_factory=GenerativeModelSettings)
     answer_model: GenerativeModelSettings = Field(default_factory=GenerativeModelSettings)
     embedding_model: EmbeddingModelSettings = Field(default_factory=EmbeddingModelSettings)
+    # LLM-as-judge for offline evaluation (app.evaluation) only; never used to answer users.
+    # OpenAI-compatible chat endpoint; base_url is required.
+    evaluation_model: GenerativeModelSettings = Field(default_factory=GenerativeModelSettings)
 
     @model_validator(mode="after")
     def _validate_deployed_environments(self) -> Self:

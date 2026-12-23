@@ -43,6 +43,11 @@ ingestion = [
   "docling>=2.60",
   "onnxruntime>=1.20",
 ]
+# Offline evaluation (python -m app.evaluation.run): RAGAS judge metrics via an OpenAI-compatible API.
+evaluation = [
+  "ragas>=0.4.4",
+  "openai>=1.60",
+]
 dev = [
   "pytest>=8.3",
   "pytest-asyncio>=0.24",

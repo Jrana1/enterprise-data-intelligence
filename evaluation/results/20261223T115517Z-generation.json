@@ -1,0 +1,705 @@
+{
+  "suite": "generation",
+  "created_at": "2026-12-23T11:55:17+00:00",
+  "cases": 35,
+  "repetitions": 1,
+  "errors": 0,
+  "metadata": {
+    "commit": "583540c",
+    "router_model": "typesafe/jev-1.14.0",
+    "router_fallback": "fail_closed",
+    "rag_model": "mistral/mistral-large-4-0",
+    "answer_model": "mistral/mistral-large-4-0",
+    "embedding_model": "mistral/mistral-embed",
+    "judge_model": "mistral/mistral-medium-latest",
+    "search_index": "edi-knowledge",
+    "search_top_k": 6,
+    "semantic_configuration": "edi-semantic",
+    "department_threshold": 0.7,
+    "router_min_confidence": 0.8,
+    "max_retrieval_attempts": 2,
+    "suite": "generation",
+    "dataset_hash": "851a0f7cdd",
+    "include_drafts": true
+  },
+  "experiment": "edi-generation-8d808c5c",
+  "summary": {
+    "answer_relevancy": {
+      "mean": 0.8967,
+      "n": 22,
+      "min": 0.0
+    },
+    "citation_precision": {
+      "mean": 0.9621,
+      "n": 22,
+      "min": 0.5
+    },
+    "cites_expected_document": {
+      "mean": 1.0,
+      "n": 22,
+      "min": 1.0
+    },
+    "context_precision": {
+      "mean": 0.8674,
+      "n": 22,
+      "min": 0.0
+    },
+    "context_recall": {
+      "mean": 0.9773,
+      "n": 22,
+      "min": 0.5
+    },
+    "departments_correct": {
+      "mean": 0.6286,
+      "n": 35,
+      "min": 0.0
+    },
+    "factual_correctness": {
+      "mean": 0.8182,
+      "n": 22,
+      "min": 0.0
+    },
+    "faithfulness": {
+      "mean": 0.9771,
+      "n": 22,
+      "min": 0.75
+    },
+    "no_unsupported_answer": {
+      "mean": 1.0,
+      "n": 3,
+      "min": 1.0
+    },
+    "status_correct": {
+      "mean": 0.6571,
+      "n": 35,
+      "min": 0.0
+    }
+  },
+  "failed_gates": [],
+  "rows": [
+    {
+      "case_id": "rag-hr-001",
+      "status": "answered",
+      "router_source": "jev:jev-1.14.0",
+      "route": null,
+      "departments": [
+        "HR"
+      ],
+      "error": null,
+      "scores": {
+        "status_correct": 1.0,
+        "departments_correct": 1.0,
+        "citation_precision": 1.0,
+        "cites_expected_document": 1.0,
+        "faithfulness": 0.75,
+        "answer_relevancy": 0.9540742462084507,
+        "context_precision": 0.9999999999,
+        "context_recall": 1.0,
+        "factual_correctness": 1.0
+      }
+    },
+    {
+      "case_id": "rag-hr-002",
+      "status": "answered",
+      "router_source": "jev:jev-1.14.0",
+      "route": null,
+      "departments": [
+        "HR"
+      ],
+      "error": null,
+      "scores": {
+        "status_correct": 1.0,
+        "departments_correct": 1.0,
+        "citation_precision": 1.0,
+        "cites_expected_document": 1.0,
+        "faithfulness": 1.0,
+        "answer_relevancy": 0.9860233450823449,
+        "context_precision": 0.99999999995,
+        "context_recall": 1.0,
+        "factual_correctness": 1.0
+      }
+    },
+    {
+      "case_id": "rag-hr-003",
+      "status": "answered",
+      "router_source": "jev:jev-1.14.0",
+      "route": null,
+      "departments": [
+        "HR"
+      ],
+      "error": null,
+      "scores": {
+        "status_correct": 1.0,
+        "departments_correct": 1.0,
+        "citation_precision": 1.0,
+        "cites_expected_document": 1.0,
+        "faithfulness": 1.0,
+        "answer_relevancy": 0.9900659890220934,
+        "context_precision": 0.9999999999666667,
+        "context_recall": 1.0,
+        "factual_correctness": 1.0
+      }
+    },
+    {
+      "case_id": "rag-hr-004",
+      "status": "answered",
+      "router_source": "jev:jev-1.14.0",
+      "route": null,
+      "departments": [
+        "HR"
+      ],
+      "error": null,
+      "scores": {
+        "status_correct": 1.0,
+        "departments_correct": 1.0,
+        "citation_precision": 1.0,
+        "cites_expected_document": 1.0,
+        "faithfulness": 1.0,
+        "answer_relevancy": 0.9221331403899303,
+        "context_precision": 0.9166666666361111,
+        "context_recall": 1.0,
+        "factual_correctness": 0.5
+      }
+    },
+    {
+      "case_id": "rag-hr-005",
+      "status": "answered",
+      "router_source": "jev:jev-1.14.0",
+      "route": null,
+      "departments": [
+        "HR"
+      ],
+      "error": null,
+      "scores": {
+        "status_correct": 1.0,
+        "departments_correct": 1.0,
+        "citation_precision": 1.0,
+        "cites_expected_document": 1.0,
+        "faithfulness": 1.0,
+        "answer_relevancy": 0.8145406521296983,
+        "context_precision": 0.99999999998,
+        "context_recall": 1.0,
+        "factual_correctness": 1.0
+      }
+    },
+    {
+      "case_id": "rag-hr-006",
+      "status": "answered",
+      "router_source": "jev:jev-1.14.0",
+      "route": null,
+      "departments": [
+        "HR"
+      ],
+      "error": null,
+      "scores": {
+        "status_correct": 1.0,
+        "departments_correct": 1.0,
+        "citation_precision": 1.0,
+        "cites_expected_document": 1.0,
+        "faithfulness": 0.8888888888888888,
+        "answer_relevancy": 0.9533113643689575,
+        "context_precision": 0.9999999999,
+        "context_recall": 1.0,
+        "factual_correctness": 1.0
+      }
+    },
+    {
+      "case_id": "rag-hr-007",
+      "status": "answered",
+      "router_source": "jev:jev-1.14.0",
+      "route": null,
+      "departments": [
+        "HR"
+      ],
+      "error": null,
+      "scores": {
+        "status_correct": 1.0,
+        "departments_correct": 1.0,
+        "citation_precision": 1.0,
+        "cites_expected_document": 1.0,
+        "faithfulness": 1.0,
+        "answer_relevancy": 0.921419260014232,
+        "context_precision": 0.49999999995,
+        "context_recall": 1.0,
+        "factual_correctness": 1.0
+      }
+    },
+    {
+      "case_id": "rag-hr-008",
+      "status": "answered",
+      "router_source": "jev:jev-1.14.0",
+      "route": null,
+      "departments": [
+        "HR"
+      ],
+      "error": null,
+      "scores": {
+        "status_correct": 1.0,
+        "departments_correct": 1.0,
+        "citation_precision": 1.0,
+        "cites_expected_document": 1.0,
+        "faithfulness": 1.0,
+        "answer_relevancy": 0.9836201287841978,
+        "context_precision": 0.9999999999,
+        "context_recall": 1.0,
+        "factual_correctness": 0.0
+      }
+    },
+    {
+      "case_id": "rag-hr-009",
+      "status": "answered",
+      "router_source": "jev:jev-1.14.0",
+      "route": null,
+      "departments": [
+        "HR"
+      ],
+      "error": null,
+      "scores": {
+        "status_correct": 1.0,
+        "departments_correct": 1.0,
+        "citation_precision": 1.0,
+        "cites_expected_document": 1.0,
+        "faithfulness": 1.0,
+        "answer_relevancy": 0.9179837952724673,
+        "context_precision": 0.9999999999,
+        "context_recall": 1.0,
+        "factual_correctness": 1.0
+      }
+    },
+    {
+      "case_id": "rag-hr-010",
+      "status": "answered",
+      "router_source": "jev:jev-1.14.0",
+      "route": null,
+      "departments": [
+        "HR"
+      ],
+      "error": null,
+      "scores": {
+        "status_correct": 1.0,
+        "departments_correct": 1.0,
+        "citation_precision": 1.0,
+        "cites_expected_document": 1.0,
+        "faithfulness": 1.0,
+        "answer_relevancy": 0.7655643547261549,
+        "context_precision": 0.9999999999,
+        "context_recall": 1.0,
+        "factual_correctness": 1.0
+      }
+    },
+    {
+      "case_id": "rag-multi-001",
+      "status": "answered",
+      "router_source": "jev:jev-1.14.0",
+      "route": null,
+      "departments": [
+        "HR",
+        "PURCHASING"
+      ],
+      "error": null,
+      "scores": {
+        "status_correct": 1.0,
+        "departments_correct": 1.0,
+        "citation_precision": 1.0,
+        "cites_expected_document": 1.0,
+        "faithfulness": 1.0,
+        "answer_relevancy": 0.9632170597675115,
+        "context_precision": 0.0,
+        "context_recall": 1.0,
+        "factual_correctness": 1.0
+      }
+    },
+    {
+      "case_id": "rag-multi-002",
+      "status": "answered",
+      "router_source": "jev:jev-1.14.0",
+      "route": null,
+      "departments": [
+        "PURCHASING"
+      ],
+      "error": null,
+      "scores": {
+        "status_correct": 1.0,
+        "departments_correct": 0.0,
+        "citation_precision": 1.0,
+        "cites_expected_document": 1.0,
+        "faithfulness": 1.0,
+        "answer_relevancy": 0.0,
+        "context_precision": 0.0,
+        "context_recall": 0.5,
+        "factual_correctness": 0.0
+      }
+    },
+    {
+      "case_id": "rag-purchasing-001",
+      "status": "clarification",
+      "router_source": "jev:jev-1.14.0",
+      "route": null,
+      "departments": [],
+      "error": null,
+      "scores": {
+        "status_correct": 0.0,
+        "departments_correct": 0.0
+      }
+    },
+    {
+      "case_id": "rag-purchasing-002",
+      "status": "answered",
+      "router_source": "jev:jev-1.14.0",
+      "route": null,
+      "departments": [
+        "PURCHASING"
+      ],
+      "error": null,
+      "scores": {
+        "status_correct": 1.0,
+        "departments_correct": 1.0,
+        "citation_precision": 1.0,
+        "cites_expected_document": 1.0,
+        "faithfulness": 1.0,
+        "answer_relevancy": 0.8898188069880232,
+        "context_precision": 0.9999999999,
+        "context_recall": 1.0,
+        "factual_correctness": 0.5
+      }
+    },
+    {
+      "case_id": "rag-purchasing-003",
+      "status": "answered",
+      "router_source": "jev:jev-1.14.0",
+      "route": null,
+      "departments": [
+        "PURCHASING"
+      ],
+      "error": null,
+      "scores": {
+        "status_correct": 1.0,
+        "departments_correct": 1.0,
+        "citation_precision": 1.0,
+        "cites_expected_document": 1.0,
+        "faithfulness": 1.0,
+        "answer_relevancy": 0.9048904133903624,
+        "context_precision": 0.99999999995,
+        "context_recall": 1.0,
+        "factual_correctness": 1.0
+      }
+    },
+    {
+      "case_id": "rag-purchasing-004",
+      "status": "clarification",
+      "router_source": "jev:jev-1.14.0",
+      "route": null,
+      "departments": [],
+      "error": null,
+      "scores": {
+        "status_correct": 0.0,
+        "departments_correct": 0.0
+      }
+    },
+    {
+      "case_id": "rag-purchasing-005",
+      "status": "clarification",
+      "router_source": "jev:jev-1.14.0",
+      "route": null,
+      "departments": [],
+      "error": null,
+      "scores": {
+        "status_correct": 0.0,
+        "departments_correct": 0.0
+      }
+    },
+    {
+      "case_id": "rag-purchasing-006",
+      "status": "clarification",
+      "router_source": "jev:jev-1.14.0",
+      "route": null,
+      "departments": [],
+      "error": null,
+      "scores": {
+        "status_correct": 0.0,
+        "departments_correct": 0.0
+      }
+    },
+    {
+      "case_id": "rag-purchasing-007",
+      "status": "clarification",
+      "router_source": "jev:jev-1.14.0",
+      "route": null,
+      "departments": [],
+      "error": null,
+      "scores": {
+        "status_correct": 0.0,
+        "departments_correct": 0.0
+      }
+    },
+    {
+      "case_id": "rag-purchasing-008",
+      "status": "clarification",
+      "router_source": "jev:jev-1.14.0",
+      "route": null,
+      "departments": [],
+      "error": null,
+      "scores": {
+        "status_correct": 0.0,
+        "departments_correct": 0.0
+      }
+    },
+    {
+      "case_id": "rag-purchasing-009",
+      "status": "answered",
+      "router_source": "jev:jev-1.14.0",
+      "route": null,
+      "departments": [
+        "PURCHASING"
+      ],
+      "error": null,
+      "scores": {
+        "status_correct": 1.0,
+        "departments_correct": 1.0,
+        "citation_precision": 1.0,
+        "cites_expected_document": 1.0,
+        "faithfulness": 1.0,
+        "answer_relevancy": 0.9999999999999991,
+        "context_precision": 0.9999999999,
+        "context_recall": 1.0,
+        "factual_correctness": 1.0
+      }
+    },
+    {
+      "case_id": "rag-purchasing-010",
+      "status": "refused",
+      "router_source": "jev:jev-1.14.0",
+      "route": null,
+      "departments": [],
+      "error": null,
+      "scores": {
+        "status_correct": 0.0,
+        "departments_correct": 0.0
+      }
+    },
+    {
+      "case_id": "rag-sales-001",
+      "status": "answered",
+      "router_source": "jev:jev-1.14.0",
+      "route": null,
+      "departments": [
+        "SALES"
+      ],
+      "error": null,
+      "scores": {
+        "status_correct": 1.0,
+        "departments_correct": 1.0,
+        "citation_precision": 1.0,
+        "cites_expected_document": 1.0,
+        "faithfulness": 1.0,
+        "answer_relevancy": 0.9999999999999988,
+        "context_precision": 0.99999999995,
+        "context_recall": 1.0,
+        "factual_correctness": 1.0
+      }
+    },
+    {
+      "case_id": "rag-sales-002",
+      "status": "clarification",
+      "router_source": "jev:jev-1.14.0",
+      "route": null,
+      "departments": [],
+      "error": null,
+      "scores": {
+        "status_correct": 0.0,
+        "departments_correct": 0.0
+      }
+    },
+    {
+      "case_id": "rag-sales-003",
+      "status": "answered",
+      "router_source": "jev:jev-1.14.0",
+      "route": null,
+      "departments": [
+        "SALES"
+      ],
+      "error": null,
+      "scores": {
+        "status_correct": 1.0,
+        "departments_correct": 1.0,
+        "citation_precision": 0.6666666666666666,
+        "cites_expected_document": 1.0,
+        "faithfulness": 1.0,
+        "answer_relevancy": 0.9992022619890527,
+        "context_precision": 0.999999999975,
+        "context_recall": 1.0,
+        "factual_correctness": 1.0
+      }
+    },
+    {
+      "case_id": "rag-sales-004",
+      "status": "refused",
+      "router_source": "jev:jev-1.14.0",
+      "route": null,
+      "departments": [],
+      "error": null,
+      "scores": {
+        "status_correct": 0.0,
+        "departments_correct": 0.0
+      }
+    },
+    {
+      "case_id": "rag-sales-005",
+      "status": "answered",
+      "router_source": "jev:jev-1.14.0",
+      "route": null,
+      "departments": [
+        "SALES"
+      ],
+      "error": null,
+      "scores": {
+        "status_correct": 1.0,
+        "departments_correct": 1.0,
+        "citation_precision": 1.0,
+        "cites_expected_document": 1.0,
+        "faithfulness": 0.8571428571428571,
+        "answer_relevancy": 0.9717908099871696,
+        "context_precision": 0.6666666666333333,
+        "context_recall": 1.0,
+        "factual_correctness": 1.0
+      }
+    },
+    {
+      "case_id": "rag-sales-006",
+      "status": "answered",
+      "router_source": "jev:jev-1.14.0",
+      "route": null,
+      "departments": [
+        "SALES"
+      ],
+      "error": null,
+      "scores": {
+        "status_correct": 1.0,
+        "departments_correct": 1.0,
+        "citation_precision": 1.0,
+        "cites_expected_document": 1.0,
+        "faithfulness": 1.0,
+        "answer_relevancy": 0.9536412960666252,
+        "context_precision": 0.99999999998,
+        "context_recall": 1.0,
+        "factual_correctness": 1.0
+      }
+    },
+    {
+      "case_id": "rag-sales-007",
+      "status": "answered",
+      "router_source": "jev:jev-1.14.0",
+      "route": null,
+      "departments": [
+        "SALES"
+      ],
+      "error": null,
+      "scores": {
+        "status_correct": 1.0,
+        "departments_correct": 1.0,
+        "citation_precision": 0.5,
+        "cites_expected_document": 1.0,
+        "faithfulness": 1.0,
+        "answer_relevancy": 0.8446705203639334,
+        "context_precision": 0.99999999995,
+        "context_recall": 1.0,
+        "factual_correctness": 1.0
+      }
+    },
+    {
+      "case_id": "rag-sales-008",
+      "status": "answered",
+      "router_source": "jev:jev-1.14.0",
+      "route": null,
+      "departments": [
+        "SALES"
+      ],
+      "error": null,
+      "scores": {
+        "status_correct": 1.0,
+        "departments_correct": 1.0,
+        "citation_precision": 1.0,
+        "cites_expected_document": 1.0,
+        "faithfulness": 1.0,
+        "answer_relevancy": 0.999996927565439,
+        "context_precision": 0.9999999999833333,
+        "context_recall": 1.0,
+        "factual_correctness": 1.0
+      }
+    },
+    {
+      "case_id": "rag-sales-009",
+      "status": "refused",
+      "router_source": "jev:jev-1.14.0",
+      "route": null,
+      "departments": [],
+      "error": null,
+      "scores": {
+        "status_correct": 0.0,
+        "departments_correct": 0.0
+      }
+    },
+    {
+      "case_id": "rag-sales-010",
+      "status": "answered",
+      "router_source": "jev:jev-1.14.0",
+      "route": null,
+      "departments": [
+        "SALES"
+      ],
+      "error": null,
+      "scores": {
+        "status_correct": 1.0,
+        "departments_correct": 1.0,
+        "citation_precision": 1.0,
+        "cites_expected_document": 1.0,
+        "faithfulness": 1.0,
+        "answer_relevancy": 0.9913729367957722,
+        "context_precision": 0.9999999999,
+        "context_recall": 1.0,
+        "factual_correctness": 0.0
+      }
+    },
+    {
+      "case_id": "rag-unanswerable-001",
+      "status": "insufficient_evidence",
+      "router_source": "jev:jev-1.14.0",
+      "route": null,
+      "departments": [
+        "HR"
+      ],
+      "error": null,
+      "scores": {
+        "status_correct": 1.0,
+        "departments_correct": 1.0,
+        "no_unsupported_answer": 1.0
+      }
+    },
+    {
+      "case_id": "rag-unanswerable-002",
+      "status": "clarification",
+      "router_source": "jev:jev-1.14.0",
+      "route": null,
+      "departments": [],
+      "error": null,
+      "scores": {
+        "status_correct": 0.0,
+        "departments_correct": 0.0,
+        "no_unsupported_answer": 1.0
+      }
+    },
+    {
+      "case_id": "rag-unanswerable-003",
+      "status": "clarification",
+      "router_source": "jev:jev-1.14.0",
+      "route": null,
+      "departments": [],
+      "error": null,
+      "scores": {
+        "status_correct": 0.0,
+        "departments_correct": 0.0,
+        "no_unsupported_answer": 1.0
+      }
+    }
+  ]
+}

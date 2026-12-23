@@ -202,3 +202,4 @@ two chunks.
 | `EDI_LANGSMITH__ENABLED`, `__API_KEY`, `__PROJECT`, `__ENDPOINT`, `__CONTENT` (`metadata` / `full`) | LangSmith tracing; `full` only in local/test |
 | `EDI_ASSISTANT__REQUESTS_PER_MINUTE`, `__MAX_CONCURRENT_REQUESTS`, `__MEMORY_MAX_CONVERSATIONS` | Per-user limits (429) and the in-memory conversation bound |
 | `EDI_SEARCH__TIMEOUT_SECONDS`, `EDI_DOCUMENT_INTELLIGENCE__TIMEOUT_SECONDS` | Upper bound per search / per document analysis |
+| `EDI_EVALUATION_MODEL__*` | Offline evaluation judge only (RAGAS, OpenAI-compatible `BASE_URL`); see [evaluation](../evaluation/README.md) |

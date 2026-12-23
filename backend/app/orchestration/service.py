@@ -44,6 +44,10 @@ class AssistantService:
         self._services = services
         self._tracing = tracing
 
+    @property
+    def services(self) -> AgentServices:
+        return self._services
+
     def _config(self, principal: Principal, conversation_id: str) -> RunnableConfig:
         # The thread is derived from the authenticated subject, so one user can never load or
         # resume another user's conversation, whatever conversation ID they send.

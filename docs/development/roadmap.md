@@ -12,7 +12,7 @@ Each phase: plan → implement → tests → run tests → code review → secur
 | 6 | HR & Purchasing RAG agents, document authorization, hybrid SQL + RAG workflow | 🚧 In progress — done: HR & Purchasing RAG agents, document authorization (incl. `hr:sensitive:read` documents). Open: hybrid SQL + RAG |
 | 7 | HR, Purchasing, Overview dashboards; filters, drill-downs; dashboard context → assistant | 🚧 In progress — done: HR (with sensitive pay/gender for `hr:sensitive:read`, small-group suppression), Purchasing and Overview (permission-scoped sections, cross-department comparison) APIs and pages with URL filters and drill-downs. Open: dashboard context → assistant (needs Phase 3) |
 | 8 | Security hardening, security test suite, formal security review | ⏳ |
-| 9 | Routing/SQL/RAG evaluation runners, dashboard tests, tracing visualization, Agent Monitoring, latency optimization | ⏳ |
+| 9 | Routing/SQL/RAG evaluation runners, dashboard tests, tracing visualization, Agent Monitoring, latency optimization | ⏳ routing, retrieval, generation and security runners done (LangSmith + RAGAS, [evaluation](../evaluation/README.md)); SQL runner, dashboards, monitoring open |
 | 10 | Docker finalization, CI/CD, startup validation, docs, Azure architecture | ⏳ |
 
 ## Dependencies to add when the phase needs them

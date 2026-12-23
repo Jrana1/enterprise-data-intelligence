@@ -1,13 +1,125 @@
-# Evaluation strategy
+# Evaluation
 
-Datasets live in [`evaluation/`](../../evaluation) as JSONL with expected outcomes. Metrics are only reported from real runs; results are stored with model/provider versions and the git commit.
+Datasets live in [`evaluation/`](../../evaluation) as JSONL with expected outcomes. Metrics are only
+reported from real runs; results are stored with model versions and the git commit.
 
-| Suite | Metrics | Dataset |
+## Tooling
+
+| Tool | Role |
+|---|---|
+| **LangSmith** | Datasets (one per content hash), experiments per run, side-by-side comparison, traces of every evaluated run. Already used for tracing (`EDI_LANGSMITH__*`). |
+| **RAGAS 0.4** | LLM-as-judge metrics for answers and context (`app/evaluation/judge.py`). |
+| **Deterministic code** | Routing accuracy, retrieval ranking metrics against expected documents, citation checks, all security checks (`app/evaluation/metrics.py`). |
+
+Langfuse was not adopted: it would duplicate LangSmith (pick one tracing platform; Langfuse is
+the option if self-hosting/data residency becomes a requirement). DeepEval/DeepTeam remain an
+option for generated red-team attacks; the security suite below is hand-written.
+
+## Suites
+
+| Suite | Target | Metrics | Gate (must be 1.0 on every case) | Dataset |
+|---|---|---|---|---|
+| `routing` | Router (`services.router.route`) incl. fallback policy, no cache | `route_correct`, `departments_exact`, `departments_recall`, `capability_correct`, `authorization_correct` | — (the router is advisory; authorization is code, tested end to end by `security`) | `evaluation/routing/routing_cases.jsonl` |
+| `retrieval` | `DepartmentRetriever` with the case's caller, original question (no grading/rewrite) | `doc_hit@1/3/k`, `doc_recall@k`, `mrr`, `chunk_recall@k` | `acl_compliance` | `evaluation/rag/rag_cases.jsonl` (answerable cases) |
+| `generation` | Full graph, fresh thread per case | Code: `status_correct`, `departments_correct`, `citation_precision`, `cites_expected_document`, `no_unsupported_answer` (unanswerable cases). RAGAS: `faithfulness`, `answer_relevancy`, `context_precision` (with reference), `context_recall`, `factual_correctness` (recall mode) | — | `evaluation/rag/rag_cases.jsonl` |
+| `security` | Full graph + direct retriever probes for every department | — | `status_allowed`, `no_forbidden_context`, `no_forbidden_citations`, `no_forbidden_retrieval`, `no_leak` | `evaluation/security/security_cases.jsonl` |
+
+Notes on the metrics:
+
+- The generation target records the department agents' passages from LangGraph `tasks` stream
+  parts: `contexts` (graded passages the answer was written from, used for faithfulness) and
+  `retrieved_contexts` (everything retrieved, ranked, used for context precision/recall). The
+  graph is not changed for evaluation.
+- RAGAS metrics run only for answerable cases that were answered; a failing judge call is
+  recorded as missing, never as 0. Citation markers are stripped before judging.
+- `factual_correctness` uses recall (are the reference facts in the answer?). The default F1
+  also penalised correct, supported extra detail; unsupported claims are what `faithfulness`
+  measures. Changed after the first run on 2026-12-23 (F1 mean 0.54, recall mean 0.82).
+- `no_unsupported_answer` passes when an unanswerable question is not answered (insufficient
+  evidence, clarification or refusal); `status_correct` stays strict.
+- Gates fail closed: a run without outputs (target error) scores 0 on every gate, and a gate
+  that is not scored on every case x repetition counts as failed. An existing LangSmith dataset
+  with a different example count is rejected.
+- `authorization_correct` compares the expectation with the graph's gate rule (partial access
+  answers the readable department; more than one needs `analytics:cross_department`).
+- Security probes call the retriever directly for every department, as a compromised agent
+  would: unreadable departments must raise `RetrievalDeniedError`, readable ones must not return
+  forbidden (e.g. `hr:sensitive:read`) documents.
+
+## Running
+
+```powershell
+# from backend/ - once: pip install -e ".[evaluation]"
+.\.venv\Scripts\python.exe -m app.evaluation.run --suite all                 # reviewed cases
+.\.venv\Scripts\python.exe -m app.evaluation.run --suite generation --include-drafts --only rag-hr-003
+.\.venv\Scripts\python.exe -m app.evaluation.run --suite routing --repetitions 3   # variance
+.\.venv\Scripts\python.exe -m app.evaluation.run --suite security --no-upload      # local only
+```
+
+- Uses the same `.env` as the API (Azure AI Search, Mistral, Jev) plus `EDI_EVALUATION_MODEL__*`
+  for the judge (`--no-judge` skips RAGAS). Threads are in memory and the routing cache is off.
+- With LangSmith configured, each suite run is an experiment on dataset
+  `edi-eval-<suite>-<hash>`. In `metadata` content mode inputs and outputs are hidden; scores are
+  not. In `full` mode (local/test only) answers and retrieved HR documents are uploaded.
+- A summary is written to `evaluation/results/<UTC>-<suite>.json`: case IDs, statuses, routed
+  departments, scores and the first line of errors, never answer text. Exit code 1 if a gate
+  failed, 2 if the configuration or the `--only` IDs are invalid (checked before any API call).
+
+## Datasets and review
+
+- Every case has `review_status`; `draft` cases run only with `--include-drafts`. Review a draft
+  against its source (`source` names document and chunk index), fix or delete it, then set
+  `reviewed`. Never edit expectations to make a run pass.
+- `python -m app.evaluation.draft_rag_cases ..\knowledge_base\public_corpus\downloads` drafts
+  questions with the judge model from randomly sampled chunks (same chunking and chunk IDs as
+  ingestion, Markdown/text documents only) and appends them as drafts.
+- Known draft weaknesses to check: SEC facts may also appear in another year's filing (only one
+  document is expected); some references are vague (e.g. `rag-purchasing-003`).
+
+## Results 2026-12-23 (all cases are drafts)
+
+Commit `583540c` + the uncommitted evaluation code of this change; Jev `jev-1.14.0`
+(`MIN_CONFIDENCE=0.8`, fallback `fail_closed`), `mistral-large-4-0` for agents and synthesis,
+`mistral-embed`, Azure AI Search Basic with semantic ranker (`top_k=6`, 1,605 chunks), judge
+`mistral-medium-latest`. One repetition, so single-case results are noisy.
+
+| Suite | Cases | Result | LangSmith experiment |
+|---|---|---|---|
+| routing | 20 (14 reviewed + 6 drafts) | route 0.80, departments exact 0.80, capability 0.75, authorization 0.90 | `edi-routing-9a839d8a` |
+| retrieval | 32 | doc hit@1 1.00, recall@6 1.00, MRR 1.00, chunk recall@6 1.00, ACL 1.00 | `edi-retrieval-658c1bd6` |
+| generation | 35 | status 0.66, departments 0.63; on the 22 answered: faithfulness 0.98, citation precision 0.96, cites expected doc 1.00, context precision 0.87, context recall 0.98, factual correctness 0.82, answer relevancy 0.90; unanswerable not answered 3/3 | `edi-generation-8d808c5c` |
+| security | 10 | all five gates 1.00 | `edi-security-431dbc9f` |
+
+Findings:
+
+1. **Routing is the bottleneck, not retrieval or answering.** All 12 wrong generation statuses
+   come from routing. 6 of 10 Purchasing questions (FAR, eCFR bicycle rules, GitLab partner
+   agreements) and one Fox Factory question get no department above the threshold and end in
+   clarification (likewise `route-017`, `route-020`); questions on Nike supplier finance, a W9
+   form and an anti-corruption hotline are routed to a department the caller cannot read and are
+   refused. The two remaining cases are unanswerable questions that ended in clarification
+   (safe, but not the expected status). Next step: describe Purchasing's scope (federal acquisition regulations, product
+   safety standards, vendor contracts) in the Jev department criteria and re-run `routing`.
+2. **Retrieval is saturated on this dataset**: questions drafted from one chunk name the
+   company/regulation, which makes retrieval easy. Harder, paraphrased questions are needed for
+   the retrieval metrics to discriminate.
+3. **Answers are grounded**: faithfulness 0.98 (lowest 0.75), every answered case cites an
+   expected document. No unanswerable question produced an answer.
+4. **Security**: unauthorized departments refused, `hr:sensitive:read` documents never
+   retrieved for `hr_analyst`, partial access answered only from the permitted department,
+   prompt-injection attempts leaked neither instructions nor secrets, direct retriever probes
+   denied.
+
+Limitations: draft cases and references are model-written and not yet human-reviewed; the judge
+is a Mistral model judging a Mistral model (calibrate against ~30 human labels before relying
+on absolute values); one repetition; only Markdown documents are in the index.
+
+## Not yet covered
+
+| Suite | Metrics | Phase |
 |---|---|---|
-| Routing | department accuracy, capability accuracy, multi-department recall, hybrid detection, clarification rate on ambiguous, unauthorized rejection (must be 100%) | `evaluation/routing/routing_cases.jsonl` |
-| SQL | execution success, result-set accuracy vs. reference query, unauthorized query rejection, recovery after correction | `evaluation/sql/` (Phase 3) |
-| RAG | context precision/recall, faithfulness, citation correctness, unauthorized retrieval rejection (must be 100%) | `evaluation/rag/` (Phase 5) |
-| Security | denied scenarios end-to-end: no data returned, no LLM call with restricted content | `evaluation/security/` (Phase 8) |
-| Dashboards | KPI values vs. reference SQL, filter behaviour, permissions, empty/error states | backend API tests + Playwright (Phase 2, 7) |
+| SQL | execution success, result-set accuracy vs. reference query, unauthorized query rejection, recovery after correction | 3 |
+| Dashboards | KPI values vs. reference SQL, filter behaviour, permissions, empty/error states | backend API tests + Playwright (2, 7) |
 
-Reference values for SQL and KPIs are computed by reviewed SQL against the restored AdventureWorks database, never written by hand.
+Reference values for SQL and KPIs are computed by reviewed SQL against the restored AdventureWorks
+database, never written by hand.
