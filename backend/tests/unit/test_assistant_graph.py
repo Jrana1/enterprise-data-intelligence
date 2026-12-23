@@ -659,3 +659,29 @@ async def test_multi_department_partial_evidence_is_still_combined() -> None:
     assert final["status"] == "partial"
     assert final["answer"] == "Combined [S1] and [H1]."
     assert answer_model.calls == ["text"]
+
+
+class _UncertainCapabilityRouter(StubRouter):
+    async def route(self, question: str, context: RoutingContext | None = None) -> RoutingDecision:
+        self.questions.append(question)
+        department = next(iter(self.departments))
+        return RoutingDecision(
+            route=DepartmentRoute(department.value),
+            departments=self.departments,
+            capability=Capability.CLARIFICATION,
+            department_confidence=0.98,
+            capability_confidence=0.76,
+            router_source="stub",
+        )
+
+
+async def test_known_department_with_uncertain_capability_is_authorized_not_clarified() -> None:
+    service, retriever, _, _ = make_service(_UncertainCapabilityRouter({Department.SALES}))
+
+    denied = final_of(await collect(service.ask(PRINCIPALS["hr"], "c1", "Nike revenues?")))
+    allowed = final_of(await collect(service.ask(PRINCIPALS["sales"], "c2", "Nike revenues?")))
+
+    assert denied["status"] == "refused"
+    assert "Sales" in denied["answer"]
+    assert allowed["status"] == "answered"
+    assert {call[1] for call in retriever.calls} == {Department.SALES}

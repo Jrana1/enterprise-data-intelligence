@@ -108,7 +108,6 @@ async def run(args: argparse.Namespace, settings: Settings) -> int:
     try:
         for metadata, path in items:
             if args.local_only and path.suffix.lower() not in LOCAL_TEXT_SUFFIXES:
-                print(f"skip  {metadata.document_id}: not Markdown/text (--local-only)")
                 skipped += 1
                 continue
             data = path.read_bytes()

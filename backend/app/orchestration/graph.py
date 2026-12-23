@@ -190,11 +190,10 @@ async def authorize(state: AssistantState, runtime: Runtime[AgentContext]) -> Co
     decision = state.get("routing")
     if state.get("remaining_steps", _MIN_REMAINING_STEPS) < _MIN_REMAINING_STEPS:
         return Command(goto="refuse", update={"refusal_reason": RefusalReason.STEP_LIMIT})
-    if (
-        decision is None
-        or decision.capability is Capability.CLARIFICATION
-        or not decision.departments
-    ):
+    # Clarify only when no department could be identified: the clarification asks for
+    # departments, and with documents as the only capability an uncertain capability does not
+    # change what is dispatched. Known departments are authorized first (deny before asking).
+    if decision is None or not decision.departments:
         return Command(goto="clarify")
     principal = runtime.context.principal
     requested = decision.departments
