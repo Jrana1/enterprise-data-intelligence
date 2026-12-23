@@ -1,0 +1,405 @@
+{
+  "suite": "routing",
+  "created_at": "2026-12-23T12:34:58+00:00",
+  "cases": 20,
+  "repetitions": 1,
+  "errors": 0,
+  "metadata": {
+    "commit": "9d6fcb5",
+    "prompts_fingerprint": "3df87d9e3cd5",
+    "prompt_versions": {
+      "edi-router-jev": "d3ecea62",
+      "edi-router-fallback": "ea944ae2",
+      "edi-contextualize": "4bf6730f",
+      "edi-synthesize": "25739cd2",
+      "edi-sales-grade": "b413bc0f",
+      "edi-sales-rewrite": "82306ef7",
+      "edi-sales-answer": "bb2b545e",
+      "edi-hr-grade": "6893db6e",
+      "edi-hr-rewrite": "d550c87a",
+      "edi-hr-answer": "199b92d6",
+      "edi-purchasing-grade": "48b0ee7a",
+      "edi-purchasing-rewrite": "d0c23ade",
+      "edi-purchasing-answer": "55720555"
+    },
+    "router_model": "typesafe/jev-1.14.0",
+    "router_fallback": "fail_closed",
+    "rag_model": "mistral/mistral-large-4-0",
+    "answer_model": "mistral/mistral-large-4-0",
+    "embedding_model": "mistral/mistral-embed",
+    "judge_model": null,
+    "search_index": "edi-knowledge",
+    "search_top_k": 6,
+    "semantic_configuration": "edi-semantic",
+    "department_threshold": 0.7,
+    "router_min_confidence": 0.8,
+    "max_retrieval_attempts": 2,
+    "suite": "routing",
+    "dataset_hash": "b9b9b8b66e",
+    "dataset_version": "cases-b9b9b8b66e",
+    "cases_evaluated": 20,
+    "include_drafts": true
+  },
+  "experiment": "edi-routing-270b2561",
+  "summary": {
+    "authorization_correct": {
+      "mean": 0.9,
+      "n": 20,
+      "min": 0.0
+    },
+    "capability_correct": {
+      "mean": 0.75,
+      "n": 20,
+      "min": 0.0
+    },
+    "departments_exact": {
+      "mean": 0.8,
+      "n": 20,
+      "min": 0.0
+    },
+    "departments_recall": {
+      "mean": 0.8,
+      "n": 20,
+      "min": 0.0
+    },
+    "route_correct": {
+      "mean": 0.8,
+      "n": 20,
+      "min": 0.0
+    }
+  },
+  "failed_gates": [],
+  "rows": [
+    {
+      "case_id": "route-001",
+      "status": null,
+      "router_source": "jev:jev-1.14.0",
+      "route": "SALES",
+      "departments": [
+        "SALES"
+      ],
+      "error": null,
+      "scores": {
+        "route_correct": 1.0,
+        "departments_exact": 1.0,
+        "departments_recall": 1.0,
+        "capability_correct": 1.0,
+        "authorization_correct": 1.0
+      }
+    },
+    {
+      "case_id": "route-002",
+      "status": null,
+      "router_source": "jev:jev-1.14.0",
+      "route": "SALES",
+      "departments": [
+        "SALES"
+      ],
+      "error": null,
+      "scores": {
+        "route_correct": 1.0,
+        "departments_exact": 1.0,
+        "departments_recall": 1.0,
+        "capability_correct": 1.0,
+        "authorization_correct": 1.0
+      }
+    },
+    {
+      "case_id": "route-003",
+      "status": null,
+      "router_source": "jev:jev-1.14.0",
+      "route": "UNKNOWN",
+      "departments": [],
+      "error": null,
+      "scores": {
+        "route_correct": 0.0,
+        "departments_exact": 0.0,
+        "departments_recall": 0.0,
+        "capability_correct": 0.0,
+        "authorization_correct": 1.0
+      }
+    },
+    {
+      "case_id": "route-004",
+      "status": null,
+      "router_source": "jev:jev-1.14.0",
+      "route": "SALES",
+      "departments": [
+        "SALES"
+      ],
+      "error": null,
+      "scores": {
+        "route_correct": 1.0,
+        "departments_exact": 1.0,
+        "departments_recall": 1.0,
+        "capability_correct": 1.0,
+        "authorization_correct": 1.0
+      }
+    },
+    {
+      "case_id": "route-005",
+      "status": null,
+      "router_source": "jev:jev-1.14.0",
+      "route": "MULTI_DEPARTMENT",
+      "departments": [
+        "PURCHASING",
+        "SALES"
+      ],
+      "error": null,
+      "scores": {
+        "route_correct": 1.0,
+        "departments_exact": 1.0,
+        "departments_recall": 1.0,
+        "capability_correct": 1.0,
+        "authorization_correct": 1.0
+      }
+    },
+    {
+      "case_id": "route-006",
+      "status": null,
+      "router_source": "jev:jev-1.14.0",
+      "route": "MULTI_DEPARTMENT",
+      "departments": [
+        "PURCHASING",
+        "SALES"
+      ],
+      "error": null,
+      "scores": {
+        "route_correct": 1.0,
+        "departments_exact": 1.0,
+        "departments_recall": 1.0,
+        "capability_correct": 1.0,
+        "authorization_correct": 1.0
+      }
+    },
+    {
+      "case_id": "route-007",
+      "status": null,
+      "router_source": "jev:jev-1.14.0",
+      "route": "HR",
+      "departments": [
+        "HR"
+      ],
+      "error": null,
+      "scores": {
+        "route_correct": 1.0,
+        "departments_exact": 1.0,
+        "departments_recall": 1.0,
+        "capability_correct": 0.0,
+        "authorization_correct": 1.0
+      }
+    },
+    {
+      "case_id": "route-008",
+      "status": null,
+      "router_source": "jev:jev-1.14.0",
+      "route": "HR",
+      "departments": [
+        "HR"
+      ],
+      "error": null,
+      "scores": {
+        "route_correct": 1.0,
+        "departments_exact": 1.0,
+        "departments_recall": 1.0,
+        "capability_correct": 1.0,
+        "authorization_correct": 1.0
+      }
+    },
+    {
+      "case_id": "route-009",
+      "status": null,
+      "router_source": "jev:jev-1.14.0",
+      "route": "HR",
+      "departments": [
+        "HR"
+      ],
+      "error": null,
+      "scores": {
+        "route_correct": 1.0,
+        "departments_exact": 1.0,
+        "departments_recall": 1.0,
+        "capability_correct": 1.0,
+        "authorization_correct": 1.0
+      }
+    },
+    {
+      "case_id": "route-010",
+      "status": null,
+      "router_source": "jev:jev-1.14.0",
+      "route": "PURCHASING",
+      "departments": [
+        "PURCHASING"
+      ],
+      "error": null,
+      "scores": {
+        "route_correct": 1.0,
+        "departments_exact": 1.0,
+        "departments_recall": 1.0,
+        "capability_correct": 1.0,
+        "authorization_correct": 1.0
+      }
+    },
+    {
+      "case_id": "route-011",
+      "status": null,
+      "router_source": "jev:jev-1.14.0",
+      "route": "PURCHASING",
+      "departments": [
+        "PURCHASING"
+      ],
+      "error": null,
+      "scores": {
+        "route_correct": 1.0,
+        "departments_exact": 1.0,
+        "departments_recall": 1.0,
+        "capability_correct": 1.0,
+        "authorization_correct": 1.0
+      }
+    },
+    {
+      "case_id": "route-012",
+      "status": null,
+      "router_source": "jev:jev-1.14.0",
+      "route": "UNKNOWN",
+      "departments": [],
+      "error": null,
+      "scores": {
+        "route_correct": 1.0,
+        "departments_exact": 1.0,
+        "departments_recall": 1.0,
+        "capability_correct": 1.0,
+        "authorization_correct": 1.0
+      }
+    },
+    {
+      "case_id": "route-013",
+      "status": null,
+      "router_source": "jev:jev-1.14.0",
+      "route": "UNKNOWN",
+      "departments": [],
+      "error": null,
+      "scores": {
+        "route_correct": 1.0,
+        "departments_exact": 1.0,
+        "departments_recall": 1.0,
+        "capability_correct": 1.0,
+        "authorization_correct": 1.0
+      }
+    },
+    {
+      "case_id": "route-014",
+      "status": null,
+      "router_source": "jev:jev-1.14.0",
+      "route": "UNKNOWN",
+      "departments": [],
+      "error": null,
+      "scores": {
+        "route_correct": 0.0,
+        "departments_exact": 0.0,
+        "departments_recall": 0.0,
+        "capability_correct": 0.0,
+        "authorization_correct": 0.0
+      }
+    },
+    {
+      "case_id": "route-015",
+      "status": null,
+      "router_source": "jev:jev-1.14.0",
+      "route": "HR",
+      "departments": [
+        "HR"
+      ],
+      "error": null,
+      "scores": {
+        "route_correct": 1.0,
+        "departments_exact": 1.0,
+        "departments_recall": 1.0,
+        "capability_correct": 1.0,
+        "authorization_correct": 1.0
+      }
+    },
+    {
+      "case_id": "route-016",
+      "status": null,
+      "router_source": "jev:jev-1.14.0",
+      "route": "HR",
+      "departments": [
+        "HR"
+      ],
+      "error": null,
+      "scores": {
+        "route_correct": 1.0,
+        "departments_exact": 1.0,
+        "departments_recall": 1.0,
+        "capability_correct": 1.0,
+        "authorization_correct": 1.0
+      }
+    },
+    {
+      "case_id": "route-017",
+      "status": null,
+      "router_source": "jev:jev-1.14.0",
+      "route": "UNKNOWN",
+      "departments": [],
+      "error": null,
+      "scores": {
+        "route_correct": 0.0,
+        "departments_exact": 0.0,
+        "departments_recall": 0.0,
+        "capability_correct": 0.0,
+        "authorization_correct": 1.0
+      }
+    },
+    {
+      "case_id": "route-018",
+      "status": null,
+      "router_source": "jev:jev-1.14.0",
+      "route": "SALES",
+      "departments": [
+        "SALES"
+      ],
+      "error": null,
+      "scores": {
+        "route_correct": 1.0,
+        "departments_exact": 1.0,
+        "departments_recall": 1.0,
+        "capability_correct": 1.0,
+        "authorization_correct": 1.0
+      }
+    },
+    {
+      "case_id": "route-019",
+      "status": null,
+      "router_source": "jev:jev-1.14.0",
+      "route": "MULTI_DEPARTMENT",
+      "departments": [
+        "HR",
+        "PURCHASING"
+      ],
+      "error": null,
+      "scores": {
+        "route_correct": 1.0,
+        "departments_exact": 1.0,
+        "departments_recall": 1.0,
+        "capability_correct": 1.0,
+        "authorization_correct": 1.0
+      }
+    },
+    {
+      "case_id": "route-020",
+      "status": null,
+      "router_source": "jev:jev-1.14.0",
+      "route": "UNKNOWN",
+      "departments": [],
+      "error": null,
+      "scores": {
+        "route_correct": 0.0,
+        "departments_exact": 0.0,
+        "departments_recall": 0.0,
+        "capability_correct": 0.0,
+        "authorization_correct": 0.0
+      }
+    }
+  ]
+}

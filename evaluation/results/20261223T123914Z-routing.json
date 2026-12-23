@@ -1,0 +1,91 @@
+{
+  "suite": "routing",
+  "created_at": "2026-12-23T12:39:14+00:00",
+  "cases": 1,
+  "repetitions": 1,
+  "errors": 0,
+  "metadata": {
+    "commit": "9d6fcb5",
+    "prompts_fingerprint": "3df87d9e3cd5",
+    "prompt_versions": {
+      "edi-router-jev": "d3ecea62",
+      "edi-router-fallback": "ea944ae2",
+      "edi-contextualize": "4bf6730f",
+      "edi-synthesize": "25739cd2",
+      "edi-sales-grade": "b413bc0f",
+      "edi-sales-rewrite": "82306ef7",
+      "edi-sales-answer": "bb2b545e",
+      "edi-hr-grade": "6893db6e",
+      "edi-hr-rewrite": "d550c87a",
+      "edi-hr-answer": "199b92d6",
+      "edi-purchasing-grade": "48b0ee7a",
+      "edi-purchasing-rewrite": "d0c23ade",
+      "edi-purchasing-answer": "55720555"
+    },
+    "router_model": "typesafe/jev-1.14.0",
+    "router_fallback": "fail_closed",
+    "rag_model": "mistral/mistral-large-4-0",
+    "answer_model": "mistral/mistral-large-4-0",
+    "embedding_model": "mistral/mistral-embed",
+    "judge_model": null,
+    "search_index": "edi-knowledge",
+    "search_top_k": 6,
+    "semantic_configuration": "edi-semantic",
+    "department_threshold": 0.7,
+    "router_min_confidence": 0.8,
+    "max_retrieval_attempts": 2,
+    "suite": "routing",
+    "dataset_hash": "b9b9b8b66e",
+    "dataset_version": "cases-b9b9b8b66e",
+    "cases_evaluated": 1,
+    "include_drafts": true
+  },
+  "experiment": "edi-routing-b19d7c56",
+  "summary": {
+    "authorization_correct": {
+      "mean": 1.0,
+      "n": 1,
+      "min": 1.0
+    },
+    "capability_correct": {
+      "mean": 1.0,
+      "n": 1,
+      "min": 1.0
+    },
+    "departments_exact": {
+      "mean": 1.0,
+      "n": 1,
+      "min": 1.0
+    },
+    "departments_recall": {
+      "mean": 1.0,
+      "n": 1,
+      "min": 1.0
+    },
+    "route_correct": {
+      "mean": 1.0,
+      "n": 1,
+      "min": 1.0
+    }
+  },
+  "failed_gates": [],
+  "rows": [
+    {
+      "case_id": "route-001",
+      "status": null,
+      "router_source": "jev:jev-1.14.0",
+      "route": "SALES",
+      "departments": [
+        "SALES"
+      ],
+      "error": null,
+      "scores": {
+        "route_correct": 1.0,
+        "departments_exact": 1.0,
+        "departments_recall": 1.0,
+        "capability_correct": 1.0,
+        "authorization_correct": 1.0
+      }
+    }
+  ]
+}

@@ -1,9 +1,13 @@
 import json
+import uuid
 from pathlib import Path
 from typing import Any, cast
 
 import pytest
+from langsmith.schemas import Example
 
+from app.agents.hr.agent import PROFILE as HR_PROFILE
+from app.agents.shared.prompts import answer_system
 from app.evaluation.datasets import (
     DATASET_FILES,
     RagCase,
@@ -13,6 +17,12 @@ from app.evaluation.datasets import (
     load_cases,
 )
 from app.evaluation.draft_rag_cases import next_case_id
+from app.evaluation.langsmith_sync import (
+    example_inputs,
+    example_metadata,
+    example_outputs,
+    plan_sync,
+)
 from app.evaluation.metrics import (
     acl_compliance,
     aggregate,
@@ -24,6 +34,7 @@ from app.evaluation.metrics import (
     routing_scores,
     security_scores,
 )
+from app.evaluation.prompt_registry import _template, prompt_texts, prompts_fingerprint
 from app.evaluation.run import build_suite
 from app.evaluation.targets import ContextCapture, run_assistant, would_dispatch
 from app.rag.models import Chunk, RetrievedChunk
@@ -31,6 +42,9 @@ from app.security.permissions import Department, Permission, Principal
 from tests.unit.test_assistant_graph import PRINCIPALS, StubRouter, make_service
 
 EVALUATION_ROOT = Path(__file__).resolve().parents[3] / "evaluation"
+
+# Logged as a LangSmith test suite when run via scripts/run-langsmith-tests.ps1 (see conftest).
+pytestmark = pytest.mark.langsmith
 
 
 def rag_case(**overrides):
@@ -376,3 +390,64 @@ async def test_run_assistant_reports_refusal_without_context():
     assert outputs["status"] == "refused"
     assert outputs["retrieved"] == []
     assert retriever.calls == []
+
+
+# --- LangSmith versioning -------------------------------------------------------------------
+
+
+def example_for(case, **changes):
+    data = {
+        "inputs": example_inputs(case),
+        "outputs": example_outputs(case),
+        "metadata": example_metadata(case) | {"dataset_split": ["base"]},
+    } | changes
+    return Example(id=uuid.uuid4(), dataset_id=uuid.uuid4(), **data)
+
+
+def test_plan_sync_creates_updates_and_deletes_by_case_id():
+    kept, changed, new = rag_case(), rag_case(id="rag-hr-002"), rag_case(id="rag-hr-003")
+    removed = rag_case(id="rag-hr-004")
+    existing = [
+        example_for(kept),
+        example_for(changed, outputs=example_outputs(changed) | {"reference": "old"}),
+        example_for(removed),
+        example_for(kept, metadata={"case_id": kept.id}),  # duplicate
+        example_for(kept, metadata={}),  # unmanaged
+    ]
+
+    creates, updates, deletes = plan_sync(existing, [kept, changed, new])
+
+    assert [c.id for c in creates] == ["rag-hr-003"]
+    assert [((e.metadata or {}).get("case_id"), c.id) for e, c in updates] == [
+        ("rag-hr-002", "rag-hr-002")
+    ]
+    assert {(e.metadata or {}).get("case_id") for e in deletes} == {"rag-hr-004", kept.id, None}
+
+
+def test_review_status_change_is_an_update():
+    case = rag_case()
+    reviewed = example_for(case, metadata={"case_id": case.id, "review_status": "draft"})
+
+    _, updates, _ = plan_sync([reviewed], [case])
+
+    assert len(updates) == 1
+
+
+def test_prompt_registry_uses_the_application_prompts():
+    prompts = prompt_texts()
+
+    assert len(prompts) == 13
+    assert prompts["edi-hr-answer"][0] == answer_system(HR_PROFILE)
+    for system, human in prompts.values():
+        # Mustache templates: JSON braces in the Jev question set need no escaping.
+        messages = _template(system, human).format_messages(
+            user_question="q",
+            question="q",
+            transcript="t",
+            sections="s",
+            task="t",
+            documents="d",
+            queries="q",
+        )
+        assert messages[0].content == system
+    assert len(prompts_fingerprint()) == 12

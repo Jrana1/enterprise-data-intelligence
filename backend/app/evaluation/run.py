@@ -24,7 +24,6 @@ import asyncio
 import hashlib
 import json
 import logging
-import subprocess
 import sys
 import uuid
 from collections.abc import Awaitable, Callable, Sequence
@@ -45,6 +44,13 @@ from app.evaluation.datasets import (
     load_cases,
 )
 from app.evaluation.judge import JudgeNotConfiguredError, RagasJudge, build_judge
+from app.evaluation.langsmith_sync import (
+    example_inputs,
+    example_outputs,
+    git_commit,
+    select_examples,
+    sync_dataset,
+)
 from app.evaluation.metrics import (
     ANSWERED,
     Scores,
@@ -56,6 +62,7 @@ from app.evaluation.metrics import (
     routing_scores,
     security_scores,
 )
+from app.evaluation.prompt_registry import prompts_fingerprint, sync_prompts
 from app.evaluation.targets import (
     probe_retrieval,
     run_assistant,
@@ -90,48 +97,9 @@ def evaluation_settings(settings: Settings) -> Settings:
     return settings.model_copy(update={"assistant": assistant})
 
 
-def example_inputs(case: EvalCase) -> dict[str, Any]:
-    return {"case_id": case.id, "question": case.question, "roles": case.roles}
-
-
-def example_outputs(case: EvalCase) -> dict[str, Any]:
-    """Expected outcome, shown as the reference in LangSmith."""
-    exclude = {"id", "question", "roles", "notes", "review_status"}
-    return case.model_dump(mode="json", exclude=exclude)
-
-
 def dataset_hash(suite: Suite, cases: Sequence[EvalCase]) -> str:
     payload = json.dumps([c.model_dump(mode="json") for c in cases], sort_keys=True)
     return hashlib.sha256(f"{suite.value}:{payload}".encode()).hexdigest()[:10]
-
-
-def ensure_dataset(client: Client, suite: Suite, cases: Sequence[EvalCase], digest: str) -> str:
-    """One LangSmith dataset per content hash, so experiments on the same cases are comparable."""
-    name = f"edi-eval-{suite.value}-{digest}"
-    if client.has_dataset(dataset_name=name):
-        count = client.read_dataset(dataset_name=name).example_count
-        if count is not None and count != len(cases):
-            # E.g. an earlier upload failed half-way; never evaluate a partial dataset.
-            raise RuntimeError(
-                f"LangSmith dataset {name} has {count} examples, expected {len(cases)}; "
-                "delete it in LangSmith and run again"
-            )
-        return name
-    dataset = client.create_dataset(
-        name, description=f"EDI {suite.value} evaluation cases ({len(cases)} cases)"
-    )
-    client.create_examples(
-        dataset_id=dataset.id,
-        examples=[
-            {
-                "inputs": example_inputs(c),
-                "outputs": example_outputs(c),
-                "metadata": {"case_id": c.id, "review_status": c.review_status},
-            }
-            for c in cases
-        ],
-    )
-    return name
 
 
 def local_examples(cases: Sequence[EvalCase]) -> list[Example]:
@@ -214,25 +182,14 @@ def build_suite(
     return target, evaluator
 
 
-def git_commit() -> str:
-    try:
-        return subprocess.run(
-            ["git", "rev-parse", "--short", "HEAD"],  # noqa: S607 - fixed arguments
-            capture_output=True,
-            text=True,
-            check=True,
-            timeout=10,
-        ).stdout.strip()
-    except (OSError, subprocess.SubprocessError):
-        return "unknown"
-
-
-def run_metadata(settings: Settings, judge: RagasJudge | None, commit: str) -> dict[str, Any]:
+def run_metadata(
+    settings: Settings, judge: RagasJudge | None, versions: dict[str, Any]
+) -> dict[str, Any]:
     def model(m: Any) -> str | None:
         return f"{m.provider}/{m.model}" if m.is_configured else None
 
     return {
-        "commit": commit,
+        **versions,
         "router_model": model(settings.router_model),
         "router_fallback": settings.router_model.fallback.value,
         "rag_model": model(settings.rag_model),
@@ -256,20 +213,35 @@ async def run_suite(
     client: Client | None,
     judge: RagasJudge | None,
     settings: Settings,
-    commit: str,
+    versions: dict[str, Any],
 ) -> dict[str, Any]:
-    digest = dataset_hash(suite, cases)
+    # The LangSmith dataset holds every case of the suite; the run evaluates the selection.
+    all_cases = load_cases(suite, args.evaluation_root, include_drafts=True)
+    digest = dataset_hash(suite, all_cases)
     target, evaluator = build_suite(
         suite, service, {c.id: c for c in cases}, judge, settings.search.top_k, client is not None
     )
-    metadata = run_metadata(settings, judge if suite is Suite.GENERATION else None, commit) | {
+    data: list[Example]
+    dataset_tag: str | None = None
+    if client is not None:
+        examples, dataset_tag = await asyncio.to_thread(
+            sync_dataset, client, suite, all_cases, digest
+        )
+        data = select_examples(examples, {c.id for c in cases})
+        if len(data) != len(cases):
+            raise RuntimeError(
+                f"{suite.value}: {len(data)} of {len(cases)} selected examples found"
+            )
+    else:
+        data = local_examples(cases)
+    metadata = run_metadata(settings, judge if suite is Suite.GENERATION else None, versions) | {
         "suite": suite.value,
         "dataset_hash": digest,
+        # LangSmith sets its own "dataset_version" (a timestamp); this is our content tag.
+        "dataset_tag": dataset_tag,
+        "cases_evaluated": len(cases),
         "include_drafts": args.include_drafts,
     }
-    data: str | list[Example] = (
-        ensure_dataset(client, suite, cases, digest) if client else local_examples(cases)
-    )
     print(f"[{suite.value}] {len(cases)} cases x {args.repetitions} repetition(s)")
     # Runtime accepts (inputs, outputs) evaluators; the type stubs only list (run, example).
     evaluators: list[Any] = [evaluator]
@@ -371,9 +343,13 @@ async def run(args: argparse.Namespace, base_settings: Settings) -> int:
         return 2
     settings = evaluation_settings(base_settings)
     suites = list(selected)
-    commit = await asyncio.to_thread(git_commit)
     tracing = build_tracing(settings.langsmith)
     client = tracing.client if tracing is not None and not args.no_upload else None
+    commit = await asyncio.to_thread(git_commit)
+    versions: dict[str, Any] = {"commit": commit, "prompts_fingerprint": prompts_fingerprint()}
+    if client is not None:
+        # Prompt hub commits of the exact prompt texts this run uses (pushed if changed).
+        versions["prompt_versions"] = await asyncio.to_thread(sync_prompts, client, commit)
     exit_code = 0
     async with assistant_lifespan(settings) as service:
         if service is None:
@@ -395,7 +371,7 @@ async def run(args: argparse.Namespace, base_settings: Settings) -> int:
                     print(f"[{suite.value}] no cases (drafts excluded? use --include-drafts)")
                     continue
                 report = await run_suite(
-                    suite, cases, args, service, client, judge, settings, commit
+                    suite, cases, args, service, client, judge, settings, versions
                 )
                 print(f"  written: {write_report(report, args.evaluation_root)}")
                 if report["failed_gates"]:
