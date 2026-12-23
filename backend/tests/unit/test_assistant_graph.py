@@ -4,6 +4,8 @@ from collections.abc import Callable, Sequence
 from typing import Any
 
 import pytest
+from langchain_core.callbacks import BaseCallbackHandler
+from langchain_core.exceptions import OutputParserException
 from langchain_core.language_models.chat_models import BaseChatModel
 from langchain_core.messages import AIMessage, BaseMessage
 from langchain_core.outputs import ChatGeneration, ChatResult
@@ -26,7 +28,7 @@ from app.agents.shared.prompts import (
 )
 from app.config import AssistantSettings
 from app.orchestration.checkpointing import BoundedInMemorySaver
-from app.orchestration.graph import ClarificationResponse, build_graph
+from app.orchestration.graph import ClarificationResponse, build_graph, user_key
 from app.orchestration.service import AssistantService, NoPendingClarificationError
 from app.rag.models import Chunk, RetrievedChunk
 from app.security.permissions import Department, Permission, Principal
@@ -38,6 +40,7 @@ class FakeChatModel(BaseChatModel):
     """Plain calls return `text`; structured calls are answered by `responder`."""
 
     text: str = "combined answer"
+    blocks: list[dict[str, Any]] | None = None
     _responder: Responder | None = PrivateAttr(default=None)
     _calls: list[str] = PrivateAttr(default_factory=list)
 
@@ -47,7 +50,8 @@ class FakeChatModel(BaseChatModel):
 
     def _generate(self, messages: Any, stop: Any = None, run_manager: Any = None, **_: Any) -> Any:
         self._calls.append("text")
-        return ChatResult(generations=[ChatGeneration(message=AIMessage(self.text))])
+        content: Any = self.blocks if self.blocks is not None else self.text
+        return ChatResult(generations=[ChatGeneration(message=AIMessage(content=content))])
 
     def with_structured_output(self, schema: Any, **_: Any) -> Any:  # type: ignore[override]
         async def respond(messages: list[BaseMessage]) -> BaseModel:
@@ -504,3 +508,154 @@ def test_blank_clarification_question_is_rejected() -> None:
     with pytest.raises(ValueError, match="blank"):
         ClarificationResponse(question="   ")
     assert ClarificationResponse(question="  leave policy ").question == "leave policy"
+
+
+async def test_reasoning_blocks_are_never_streamed_or_stored() -> None:
+    answer_model = make_model(default_responder)
+    answer_model.blocks = [
+        {"type": "thinking", "thinking": [{"type": "text", "text": "SECRET REASONING"}]},
+        {"type": "text", "text": "Sales says [S1]. HR says [H1]."},
+    ]
+    service, _, _, _ = make_service(
+        StubRouter({Department.SALES, Department.HR}), answer_model=answer_model
+    )
+    principal = PRINCIPALS["exec"]
+
+    events = await collect(service.ask(principal, "c1", "Compare"))
+    conversation = await service.conversation(principal, "c1")
+
+    assert final_of(events)["answer"] == "Sales says [S1]. HR says [H1]."
+    assert "SECRET" not in str(events)
+    assert "SECRET" not in str(conversation)
+    assert [e["data"]["text"] for e in events if e["event"] == "token"] == [
+        "Sales says [S1]. HR says [H1]."
+    ]
+
+
+class _FakeTracing:
+    def __init__(self) -> None:
+        self.metadata: list[dict[str, str]] = []
+
+    def tracer(self, metadata: dict[str, str]) -> BaseCallbackHandler:
+        self.metadata.append(metadata)
+        return BaseCallbackHandler()
+
+
+async def test_tracing_metadata_is_pseudonymous() -> None:
+    service, _, _, _ = make_service(StubRouter({Department.HR}))
+    tracing = _FakeTracing()
+    service._tracing = tracing  # type: ignore[assignment]
+
+    await collect(service.ask(PRINCIPALS["hr"], "c1", "Leave?", request_id="req-12345678"))
+
+    assert tracing.metadata == [
+        {"user_key": user_key("henry"), "conversation_id": "c1", "request_id": "req-12345678"}
+    ]
+    assert "henry" not in str(tracing.metadata)
+
+
+async def test_partial_answers_keep_their_valid_citations() -> None:
+    def responder(schema: type[BaseModel], messages: list[BaseMessage]) -> BaseModel:
+        if schema is GroundedAnswer:
+            return GroundedAnswer(
+                answer="It is 1 to 9 months [1]; the country list is missing.",
+                citations=[1],
+                insufficient_evidence=True,
+            )
+        return default_responder(schema, messages)
+
+    service, _, _, _ = make_service(StubRouter({Department.HR}), rag_model=make_model(responder))
+
+    final = final_of(await collect(service.ask(PRINCIPALS["hr"], "c1", "Probation?")))
+
+    assert final["status"] == "insufficient_evidence"
+    assert final["answer"] == "It is 1 to 9 months [H1]; the country list is missing."
+    assert [c["chunk_id"] for c in final["citations"]] == ["hr-0"]
+
+
+async def test_long_rewritten_query_is_clamped_instead_of_failing() -> None:
+    grades = iter([False, True])
+
+    def responder(schema: type[BaseModel], messages: list[BaseMessage]) -> BaseModel:
+        if schema is RelevanceGrade:
+            return RelevanceGrade(relevant_documents=[1], sufficient=next(grades))
+        if schema is RewrittenQuery:
+            return RewrittenQuery(query=" ".join(["probation"] * 80))
+        return default_responder(schema, messages)
+
+    service, retriever, _, _ = make_service(
+        StubRouter({Department.HR}), rag_model=make_model(responder)
+    )
+
+    final = final_of(await collect(service.ask(PRINCIPALS["hr"], "c1", "probation?")))
+
+    assert final["status"] == "answered"
+    assert len(retriever.calls[1][0]) <= 300
+    assert retriever.calls[1][0].startswith("probation probation")
+
+
+async def test_invalid_relevance_grade_falls_back_to_top_results() -> None:
+    def responder(schema: type[BaseModel], messages: list[BaseMessage]) -> BaseModel:
+        if schema is RelevanceGrade:
+            raise OutputParserException("not JSON")
+        return default_responder(schema, messages)
+
+    service, _, _, _ = make_service(StubRouter({Department.HR}), rag_model=make_model(responder))
+
+    final = final_of(await collect(service.ask(PRINCIPALS["hr"], "c1", "leave?")))
+
+    assert final["status"] == "answered"
+    assert [c["chunk_id"] for c in final["citations"]] == ["hr-0"]
+
+
+async def test_multi_department_agents_are_scoped_to_their_part() -> None:
+    prompts: list[str] = []
+
+    def responder(schema: type[BaseModel], messages: list[BaseMessage]) -> BaseModel:
+        if schema is GroundedAnswer:
+            prompts.append(str(messages[-1].content))
+        return default_responder(schema, messages)
+
+    service, _, _, _ = make_service(
+        StubRouter({Department.SALES, Department.HR}), rag_model=make_model(responder)
+    )
+
+    await collect(service.ask(PRINCIPALS["exec"], "c1", "Compare"))
+
+    assert any("also involves Sales" in p and "Human Resources part" in p for p in prompts)
+    assert any("also involves Human Resources" in p and "Sales part" in p for p in prompts)
+
+
+async def test_single_department_prompt_is_not_scoped() -> None:
+    prompts: list[str] = []
+
+    def responder(schema: type[BaseModel], messages: list[BaseMessage]) -> BaseModel:
+        if schema is GroundedAnswer:
+            prompts.append(str(messages[-1].content))
+        return default_responder(schema, messages)
+
+    service, _, _, _ = make_service(StubRouter({Department.HR}), rag_model=make_model(responder))
+
+    await collect(service.ask(PRINCIPALS["hr"], "c1", "Leave?"))
+
+    assert "Scope:" not in prompts[0]
+
+
+async def test_multi_department_partial_evidence_is_still_combined() -> None:
+    def responder(schema: type[BaseModel], messages: list[BaseMessage]) -> BaseModel:
+        if schema is GroundedAnswer:
+            return GroundedAnswer(answer="Part [1].", citations=[1], insufficient_evidence=True)
+        return default_responder(schema, messages)
+
+    answer_model = make_model(default_responder, text="Combined [S1] and [H1].")
+    service, _, _, _ = make_service(
+        StubRouter({Department.SALES, Department.HR}),
+        rag_model=make_model(responder),
+        answer_model=answer_model,
+    )
+
+    final = final_of(await collect(service.ask(PRINCIPALS["exec"], "c1", "Compare")))
+
+    assert final["status"] == "partial"
+    assert final["answer"] == "Combined [S1] and [H1]."
+    assert answer_model.calls == ["text"]

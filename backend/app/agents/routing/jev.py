@@ -201,10 +201,19 @@ def _state(question: str, context: RoutingContext | None) -> dict[str, Any]:
 
 
 def _questions() -> dict[str, Any]:
+    # Multi-label: each department is judged on whether *any part* of the question concerns it.
+    # "Requires knowledge owned by" scored ~0.6 for each half of a two-department question.
     questions: dict[str, Any] = {
         f"needs_{d.value.lower()}": {
             "type": "noul",
-            "instructions": f"Answering user_question requires knowledge owned by {text}",
+            "instructions": (
+                "user_question asks, at least in part, about a topic owned by this department; "
+                "a question can involve several departments"
+            ),
+            "criteria": {
+                "true": f"At least one part of user_question is about: {text}",
+                "false": "No part of user_question is about this department's topics",
+            },
         }
         for d, text in DEPARTMENT_DESCRIPTIONS.items()
     }

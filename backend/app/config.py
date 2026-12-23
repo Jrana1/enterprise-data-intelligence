@@ -127,6 +127,27 @@ class TelemetrySettings(BaseModel):
     otlp_endpoint: AnyHttpUrl | None = None
 
 
+class LangSmithContent(StrEnum):
+    # Run tree, timings, models, token usage, errors and tags; no inputs or outputs.
+    METADATA = "metadata"
+    # Prompts, retrieved documents, answers and model reasoning. Local development only.
+    FULL = "full"
+
+
+class LangSmithSettings(BaseModel):
+    """LangSmith tracing of the assistant graph (attached per run, not via global env vars)."""
+
+    enabled: bool = False
+    api_key: SecretStr | None = None
+    project: str = Field(default="edi", min_length=1, max_length=100)
+    endpoint: AnyHttpUrl | None = None
+    content: LangSmithContent = LangSmithContent.METADATA
+
+    @property
+    def is_configured(self) -> bool:
+        return self.enabled and self.api_key is not None
+
+
 class SearchSettings(BaseModel):
     """Azure AI Search. Without ``api_key`` the app authenticates with Entra ID
     (DefaultAzureCredential, e.g. the Container App's managed identity)."""
@@ -224,6 +245,7 @@ class Settings(BaseSettings):
     auth: AuthSettings = Field(default_factory=AuthSettings)
     database: DatabaseSettings = Field(default_factory=DatabaseSettings)
     telemetry: TelemetrySettings = Field(default_factory=TelemetrySettings)
+    langsmith: LangSmithSettings = Field(default_factory=LangSmithSettings)
     search: SearchSettings = Field(default_factory=SearchSettings)
     document_intelligence: DocumentIntelligenceSettings = Field(
         default_factory=DocumentIntelligenceSettings
@@ -262,6 +284,11 @@ class Settings(BaseSettings):
                 raise ValueError("EDI_AUTH__ISSUER_URL and EDI_AUTH__AUDIENCE are required")
             if "*" in self.cors_origins:
                 raise ValueError("Wildcard CORS origins are not allowed outside local/test")
+            if self.langsmith.enabled and self.langsmith.content is LangSmithContent.FULL:
+                raise ValueError(
+                    "EDI_LANGSMITH__CONTENT=full sends prompts, documents and model reasoning to "
+                    "LangSmith and is only allowed when EDI_ENVIRONMENT is local or test"
+                )
         return self
 
     def model_endpoint(self, role: ModelRole) -> ModelEndpointSettings:

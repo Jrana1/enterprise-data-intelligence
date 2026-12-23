@@ -20,6 +20,7 @@ from app.agents.routing.jev import (
 from app.agents.shared.context import AgentServices
 from app.agents.shared.llm import ModelNotConfiguredError, build_chat_model, model_label
 from app.config import CheckpointerKind, RouterFallback, Settings
+from app.observability.langsmith import build_tracing
 from app.orchestration.checkpointing import BoundedInMemorySaver, postgres_persistence
 from app.orchestration.graph import build_graph
 from app.orchestration.service import AssistantService
@@ -54,6 +55,7 @@ async def assistant_lifespan(settings: Settings) -> AsyncIterator[AssistantServi
             yield None
             return
         stack.push_async_callback(search.close)
+        stack.push_async_callback(embedder.aclose)
 
         primary: JevRouter | None = None
         try:
@@ -89,6 +91,9 @@ async def assistant_lifespan(settings: Settings) -> AsyncIterator[AssistantServi
             settings=settings.assistant,
         )
         graph = build_graph(checkpointer=checkpointer, store=store)
+        tracing = build_tracing(settings.langsmith)
+        if tracing is not None:
+            stack.callback(tracing.flush)
         logger.info(
             "Assistant ready",
             extra={
@@ -97,7 +102,7 @@ async def assistant_lifespan(settings: Settings) -> AsyncIterator[AssistantServi
                 "router_fallback": settings.router_model.fallback.value,
             },
         )
-        yield AssistantService(graph, services)
+        yield AssistantService(graph, services, tracing)
 
 
 def build_router(settings: Settings, primary: Router | None, answer_model: BaseChatModel) -> Router:

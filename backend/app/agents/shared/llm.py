@@ -1,5 +1,7 @@
 """Chat model construction for specialist roles (Mistral via LangChain)."""
 
+from typing import Any
+
 from langchain_core.language_models.chat_models import BaseChatModel
 from langchain_mistralai import ChatMistralAI
 
@@ -36,3 +38,21 @@ def build_chat_model(settings: GenerativeModelSettings, role: str) -> BaseChatMo
 
 def model_label(settings: GenerativeModelSettings) -> str:
     return f"{settings.provider}/{settings.model}"
+
+
+def visible_text(content: Any) -> str:
+    """User-visible text of a model message or stream chunk.
+
+    Reasoning models (e.g. Mistral Large 4) return content blocks such as
+    ``{"type": "thinking", ...}`` followed by ``{"type": "text", "text": ...}``. Only ``text``
+    blocks are returned; model reasoning is never shown to users or stored as an answer.
+    """
+    if isinstance(content, str):
+        return content
+    if isinstance(content, list):
+        return "".join(
+            part if isinstance(part, str) else str(part.get("text", ""))
+            for part in content
+            if isinstance(part, str) or (isinstance(part, dict) and part.get("type") == "text")
+        )
+    return ""

@@ -41,12 +41,19 @@ Mapping is done in code with thresholds (`EDI_ASSISTANT__DEPARTMENT_THRESHOLD`, 
 ## Embeddings
 
 - Configured independently (`EDI_EMBEDDING_MODEL__*`); the generative model is not assumed to embed.
-- Implemented with `mistral-embed` (1024 dimensions) via `MistralAIEmbeddings` (`app/rag/embeddings/factory.py`). The default Hugging Face tokenizer download is disabled; batches are sized by characters, which is conservative.
+- Implemented with `mistral-embed` (1024 dimensions) through a small async client for Mistral's `/v1/embeddings` endpoint (`app/rag/embeddings/factory.py`, retries on 5xx/429/transport errors). `MistralAIEmbeddings` from LangChain is not used: it downloads a Hugging Face tokenizer at start-up and rejects a substitute. Batches are sized by characters (≤ 20,000 characters, ≤ 64 texts), which stays under Mistral's 16k-token request limit.
 - `EDI_EMBEDDING_MODEL__DIMENSIONS` must equal the Azure AI Search vector field; every returned vector is checked and a mismatch fails fast. Changing the model requires `--recreate-index` and re-ingestion ([ADR 0005](adr/0005-azure-ai-search-and-document-intelligence.md)).
 
 ## Specialist model usage (implemented)
 
 `EDI_RAG_MODEL__*` serves the department agents (relevance grading, query rewriting, grounded answers — all via `with_structured_output`); `EDI_ANSWER_MODEL__*` rewrites follow-up questions and combines multi-department answers. `.env.example` defaults both to `mistral-small-latest`; any Mistral model with function calling works.
+
+Verified on 2026-12-23 with `mistral-large-4-0` and `jev-1.14.0` (live run against real handbook chunks):
+
+- `mistral-large-4-0` is a reasoning model. Plain completions return content blocks (`thinking`, then `text`); structured output works normally. `visible_text()` (`app/agents/shared/llm.py`) keeps only `text` blocks for answers, stored messages and streamed tokens, so model reasoning never reaches users (tested).
+- Latency with this model for every role: about 12 s for a single-department answer and 30–85 s for a two-department comparison (each agent grades and answers, then the answers are combined). A smaller non-reasoning model for `EDI_RAG_MODEL__*` (grading/rewriting) is the main lever.
+- Department relevance is asked as "user_question asks, *at least in part*, about a topic owned by this department" with true/false criteria. The earlier wording ("answering requires knowledge owned by …") gave ~0.6 to each half of a two-department question, below the 0.7 threshold; the new wording gave 0.97 to both, while single-department questions stayed clear (8 hand-written questions, not a formal evaluation).
+- When several departments are dispatched, each agent is told which other departments answer the rest and answers only its own part.
 
 ## Cross-cutting controls
 

@@ -9,6 +9,8 @@ from langchain_core.runnables import RunnableConfig
 from langgraph.types import Command
 
 from app.agents.shared.context import AgentContext, AgentServices
+from app.agents.shared.llm import visible_text
+from app.observability.langsmith import LangSmithTracing
 from app.orchestration.graph import (
     FINAL_ANSWER_TAG,
     AssistantGraph,
@@ -30,9 +32,15 @@ class NoPendingClarificationError(LookupError):
 
 
 class AssistantService:
-    def __init__(self, graph: AssistantGraph, services: AgentServices) -> None:
+    def __init__(
+        self,
+        graph: AssistantGraph,
+        services: AgentServices,
+        tracing: LangSmithTracing | None = None,
+    ) -> None:
         self.graph = graph
         self._services = services
+        self._tracing = tracing
 
     def _config(self, principal: Principal, conversation_id: str) -> RunnableConfig:
         # The thread is derived from the authenticated subject, so one user can never load or
@@ -41,6 +49,22 @@ class AssistantService:
             "configurable": {"thread_id": f"{user_key(principal.subject)}:{conversation_id}"},
             "recursion_limit": self._services.settings.recursion_limit,
         }
+
+    def _run_config(
+        self, principal: Principal, conversation_id: str, request_id: str | None
+    ) -> RunnableConfig:
+        config = self._config(principal, conversation_id)
+        config["run_name"] = "edi_assistant"
+        if self._tracing is not None:
+            # Pseudonymous user key only; never the subject, name or e-mail.
+            metadata = {
+                "user_key": user_key(principal.subject),
+                "conversation_id": conversation_id,
+                "request_id": request_id or "",
+            }
+            config["callbacks"] = [self._tracing.tracer(metadata)]
+            config["metadata"] = metadata
+        return config
 
     def _context(self, principal: Principal, request_id: str | None) -> AgentContext:
         return AgentContext(principal=principal, services=self._services, request_id=request_id)
@@ -86,7 +110,7 @@ class AssistantService:
             messages.append(
                 {
                     "role": "user" if isinstance(message, HumanMessage) else "assistant",
-                    "content": message.content if visible else REDACTED,
+                    "content": visible_text(message.content) if visible else REDACTED,
                 }
             )
         final = snapshot.values.get("final")
@@ -110,7 +134,7 @@ class AssistantService:
         config = self._config(principal, conversation_id)
         async for part in self.graph.astream(
             graph_input,
-            config,
+            self._run_config(principal, conversation_id, request_id),
             context=self._context(principal, request_id),
             stream_mode=["custom", "messages", "updates"],
             subgraphs=True,
@@ -136,7 +160,7 @@ def _to_event(part: Any) -> AssistantEvent | None:
     if mode == "messages":
         message, metadata = data
         tags = metadata.get("tags") or []
-        content = getattr(message, "content", "")
-        if FINAL_ANSWER_TAG in tags and isinstance(content, str) and content:
-            return {"event": "token", "data": {"text": content}}
+        text = visible_text(getattr(message, "content", ""))
+        if FINAL_ANSWER_TAG in tags and text:
+            return {"event": "token", "data": {"text": text}}
     return None

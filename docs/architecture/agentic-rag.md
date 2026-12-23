@@ -109,6 +109,11 @@ decisions and skip the routing progress event.
   shared across replicas yet.
 - SSE errors are generic (`assistant_error` + request ID). Node spans record node and department
   only — no prompts, documents or reasoning; interrupts are not recorded as errors.
+- LangSmith (`app/observability/langsmith.py`) is attached per run, not via global environment
+  variables. Run metadata carries a pseudonymous `user_key`, the conversation and request IDs —
+  never the subject or name. `EDI_LANGSMITH__CONTENT=metadata` hides inputs and outputs before
+  upload; `full` uploads prompts, retrieved documents (including `hr:sensitive:read` documents),
+  answers and model reasoning to LangSmith and is rejected at startup outside local/test.
 - `token` events stream the model's synthesis before citation cleanup; the `answer` event is
   authoritative (unknown markers removed).
 - Hardening backlog: disable Azure AI Search key authentication and use *Search Index Data
@@ -187,5 +192,6 @@ two chunks.
 | `EDI_INGESTION__CHUNK_MAX_CHARS`, `__CHUNK_OVERLAP_CHARS`, `__MAX_FILE_BYTES`, `__EMBEDDING_BATCH_SIZE` | Chunking and batching |
 | `EDI_ASSISTANT__CHECKPOINTER` (`memory` / `postgres`), `__DEPARTMENT_THRESHOLD`, `__MAX_RETRIEVAL_ATTEMPTS`, `__HISTORY_TURNS`, `__MAX_QUESTION_CHARS`, `__RECURSION_LIMIT` | Orchestrator behaviour; `postgres` requires `EDI_DATABASE__POSTGRES_DSN` |
 | `EDI_ASSISTANT__ROUTING_CACHE_SECONDS`, `__ROUTING_CACHE_SIZE` | Cache of successful Jev decisions (0 = off) |
+| `EDI_LANGSMITH__ENABLED`, `__API_KEY`, `__PROJECT`, `__ENDPOINT`, `__CONTENT` (`metadata` / `full`) | LangSmith tracing; `full` only in local/test |
 | `EDI_ASSISTANT__REQUESTS_PER_MINUTE`, `__MAX_CONCURRENT_REQUESTS`, `__MEMORY_MAX_CONVERSATIONS` | Per-user limits (429) and the in-memory conversation bound |
 | `EDI_SEARCH__TIMEOUT_SECONDS`, `EDI_DOCUMENT_INTELLIGENCE__TIMEOUT_SECONDS` | Upper bound per search / per document analysis |
