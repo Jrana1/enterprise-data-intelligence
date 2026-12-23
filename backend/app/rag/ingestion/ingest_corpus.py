@@ -5,8 +5,9 @@ Usage (from backend/):
     python -m app.rag.ingestion.ingest_corpus ..\\knowledge_base\\public_corpus\\downloads
     python -m app.rag.ingestion.ingest_corpus <corpus> --departments HR --recreate-index
 
---dry-run extracts and chunks only (no embeddings, no index writes); PDFs/Office files still go to
-Document Intelligence when it is configured, otherwise they are skipped in a dry run.
+--dry-run extracts and chunks only (no embeddings, no index writes). PDFs/Office files are still
+extracted (Document Intelligence and/or Docling, see RoutingExtractor); add --local-only to check
+only Markdown/text files quickly.
 """
 
 import argparse
@@ -24,6 +25,7 @@ from app.rag.ingestion.extractors import (
     LOCAL_TEXT_SUFFIXES,
     DocumentIntelligenceExtractor,
     ExtractionError,
+    PageRangeExtractor,
     RoutingExtractor,
 )
 from app.rag.ingestion.pipeline import IngestionPipeline
@@ -59,13 +61,35 @@ def load_corpus(
     return items
 
 
+def build_extractor(settings: Settings, *, local_only: bool = False) -> RoutingExtractor:
+    di = settings.document_intelligence
+    docling: PageRangeExtractor | None = None
+    if not local_only:
+        try:
+            from app.rag.ingestion.docling_extractor import DoclingExtractor
+
+            docling = DoclingExtractor(
+                do_ocr=settings.ingestion.docling_ocr,
+                timeout_seconds=settings.ingestion.docling_timeout_seconds,
+            )
+        except ExtractionError as exc:
+            print(
+                f"note: {exc}; PDFs beyond Document Intelligence limits will fail", file=sys.stderr
+            )
+    return RoutingExtractor(
+        DocumentIntelligenceExtractor(di) if di.is_configured and not local_only else None,
+        docling,
+        di_max_pages=di.max_pages,
+        di_max_request_bytes=di.max_request_bytes,
+    )
+
+
 async def run(args: argparse.Namespace, settings: Settings) -> int:
     departments = {Department(d) for d in args.departments} if args.departments else None
     items = load_corpus(args.corpus, departments, set(args.only) if args.only else None)
     if args.limit:
         items = items[: args.limit]
-    di = settings.document_intelligence
-    extractor = RoutingExtractor(DocumentIntelligenceExtractor(di) if di.is_configured else None)
+    extractor = build_extractor(settings, local_only=args.local_only)
 
     store: AzureSearchStore | None = None
     pipeline: IngestionPipeline
@@ -82,12 +106,8 @@ async def run(args: argparse.Namespace, settings: Settings) -> int:
     total_chunks = 0
     try:
         for metadata, path in items:
-            if (
-                args.dry_run
-                and not di.is_configured
-                and path.suffix.lower() not in (LOCAL_TEXT_SUFFIXES)
-            ):
-                print(f"skip  {metadata.document_id}: needs Document Intelligence")
+            if args.local_only and path.suffix.lower() not in LOCAL_TEXT_SUFFIXES:
+                print(f"skip  {metadata.document_id}: not Markdown/text (--local-only)")
                 skipped += 1
                 continue
             data = path.read_bytes()
@@ -127,6 +147,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--only", nargs="+", help="Only these document IDs")
     parser.add_argument("--limit", type=int, default=0)
     parser.add_argument("--dry-run", action="store_true", help="Extract and chunk only")
+    parser.add_argument(
+        "--local-only", action="store_true", help="Only Markdown/text files (no DI, no Docling)"
+    )
     parser.add_argument(
         "--recreate-index", action="store_true", help="Delete and recreate the index first"
     )

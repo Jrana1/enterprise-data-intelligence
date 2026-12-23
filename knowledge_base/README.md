@@ -48,8 +48,9 @@ python knowledge_base\scripts\download_public_corpus.py --include-large --cuad-l
 ## Ingesting into the assistant's index
 
 Any corpus with the same layout (`<department>/<file>` + `metadata/<document_id>.json`) can be
-ingested into Azure AI Search. PDFs and Office files go through Azure AI Document Intelligence;
-Markdown is read locally. See [docs/architecture/agentic-rag.md](../docs/architecture/agentic-rag.md).
+ingested into Azure AI Search. Markdown is read locally; PDFs go to Azure AI Document
+Intelligence for pages 1-2 (free tier) and to Docling for the rest; Office/HTML files go to
+Docling (`pip install -e ".[ingestion]"` in `backend/`). See [docs/architecture/agentic-rag.md](../docs/architecture/agentic-rag.md).
 
 ```powershell
 # from backend/: check extraction and chunking without embedding or writing the index

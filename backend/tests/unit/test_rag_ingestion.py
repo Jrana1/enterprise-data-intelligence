@@ -4,6 +4,7 @@ from collections.abc import Sequence
 
 import pytest
 from pydantic import ValidationError
+from pypdf import PdfWriter
 
 from app.config import IngestionSettings
 from app.rag.ingestion.chunking import chunk_markdown, split_front_matter
@@ -12,6 +13,8 @@ from app.rag.ingestion.extractors import (
     ExtractionError,
     RoutingExtractor,
     normalize_document_intelligence_markdown,
+    normalize_markdown,
+    pdf_page_count,
     validate_file,
 )
 from app.rag.ingestion.pipeline import IngestionPipeline
@@ -144,13 +147,93 @@ def test_document_intelligence_markdown_is_normalised() -> None:
     assert "☒ Approved" in markdown
 
 
-async def test_routing_extractor_requires_document_intelligence_for_pdf() -> None:
-    extractor = RoutingExtractor(None)
+def _pdf(pages: int) -> bytes:
+    writer = PdfWriter()
+    for _ in range(pages):
+        writer.add_blank_page(width=200, height=200)
+    out = io.BytesIO()
+    writer.write(out)
+    return out.getvalue()
+
+
+class _RecordingDI:
+    def __init__(self) -> None:
+        self.calls: list[tuple[str, int | None]] = []
+
+    async def extract(self, data: bytes, filename: str) -> ExtractedText:
+        pages = pdf_page_count(data) if data.startswith(b"%PDF") else None
+        self.calls.append((filename, pages))
+        return ExtractedText(markdown="# From DI\n", extractor="document-intelligence:layout")
+
+
+class _RecordingDocling:
+    def __init__(self) -> None:
+        self.calls: list[tuple[str, int]] = []
+
+    async def extract(self, data: bytes, filename: str, *, first_page: int = 1) -> ExtractedText:
+        self.calls.append((filename, first_page))
+        label = "docling" if first_page == 1 else f"docling[{first_page}-]"
+        return ExtractedText(markdown="From Docling\n", extractor=label)
+
+
+async def test_free_tier_pdf_is_split_between_document_intelligence_and_docling() -> None:
+    di, docling = _RecordingDI(), _RecordingDocling()
+    extractor = RoutingExtractor(di, docling, di_max_pages=2, di_max_request_bytes=4_000_000)
+
+    result = await extractor.extract(_pdf(5), "report.pdf")
+
+    assert di.calls == [("report.pdf", 2)]  # only the first two pages are sent
+    assert docling.calls == [("report.pdf", 3)]
+    assert result.markdown == "# From DI\n\nFrom Docling\n"
+    assert result.extractor == "document-intelligence:layout[1-2]+docling[3-]"
+
+
+async def test_short_pdf_uses_only_document_intelligence() -> None:
+    di, docling = _RecordingDI(), _RecordingDocling()
+    extractor = RoutingExtractor(di, docling, di_max_pages=2)
+
+    result = await extractor.extract(_pdf(2), "memo.pdf")
+
+    assert di.calls == [("memo.pdf", 2)]
+    assert docling.calls == []
+    assert result.extractor == "document-intelligence:layout"
+
+
+async def test_too_large_first_pages_and_page_limited_office_files_go_to_docling() -> None:
+    di, docling = _RecordingDI(), _RecordingDocling()
+    extractor = RoutingExtractor(di, docling, di_max_pages=2, di_max_request_bytes=10)
+
+    await extractor.extract(_pdf(3), "scan.pdf")
+    await extractor.extract(b"PK...", "policy.docx")
+
+    assert di.calls == []
+    assert docling.calls == [("scan.pdf", 1), ("policy.docx", 1)]
+
+
+async def test_unlimited_document_intelligence_reads_whole_files() -> None:
+    di, docling = _RecordingDI(), _RecordingDocling()
+    extractor = RoutingExtractor(di, docling)
+
+    await extractor.extract(_pdf(5), "report.pdf")
+    await extractor.extract(b"PK...", "policy.docx")
+
+    assert di.calls == [("report.pdf", 5), ("policy.docx", None)]
+    assert docling.calls == []
+
+
+async def test_routing_extractor_without_docling_or_di_fails_clearly() -> None:
+    extractor = RoutingExtractor(None, None)
 
     markdown = await extractor.extract(b"# Title\n", "notes.md")
     assert markdown.extractor == "local"
-    with pytest.raises(ExtractionError, match="Document Intelligence is required"):
-        await extractor.extract(b"%PDF-1.7", "report.pdf")
+    with pytest.raises(ExtractionError, match="needs Docling"):
+        await extractor.extract(_pdf(1), "report.pdf")
+    with pytest.raises(ExtractionError, match="needs Docling"):
+        await RoutingExtractor(_RecordingDI(), None, di_max_pages=2).extract(_pdf(4), "r.pdf")
+
+
+def test_normalize_markdown_removes_soft_hyphens_and_image_placeholders() -> None:
+    assert normalize_markdown("re\u00ad mains\n\n\n\n<!-- image -->\nend") == "remains\n\nend\n"
 
 
 # --- metadata and pipeline ------------------------------------------------------------------

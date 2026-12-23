@@ -159,6 +159,14 @@ resource "azurerm_container_app" "backend" {
         name  = "EDI_SEARCH__ENDPOINT"
         value = "https://${azurerm_search_service.main.name}.search.windows.net"
       }
+      # Must match the semantic configuration created by ingestion; none on the free tier.
+      dynamic "env" {
+        for_each = var.search_sku == "free" ? [] : [1]
+        content {
+          name  = "EDI_SEARCH__SEMANTIC_CONFIGURATION"
+          value = "edi-semantic"
+        }
+      }
       # No PostgreSQL in Azure yet: conversation state lives in memory per replica.
       env {
         name  = "EDI_ASSISTANT__CHECKPOINTER"
