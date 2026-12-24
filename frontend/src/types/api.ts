@@ -6,6 +6,7 @@ export type Permission =
   | 'analytics:cross_department'
   | 'knowledge:manage'
   | 'monitoring:read'
+  | 'sql:view'
 
 export type Department = 'SALES' | 'HR' | 'PURCHASING'
 

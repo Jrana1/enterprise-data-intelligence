@@ -227,4 +227,98 @@ describe('AssistantPage', () => {
     expect(screen.queryByRole('button', { name: /Nike/ })).toBeNull()
     expect(screen.getByRole('option', { name: 'Human Resources' })).toBeInTheDocument()
   })
+
+  it('shows database answers with progress, result table and chart but no SQL', async () => {
+    mockApi({
+      '/api/v1/me': () => jsonResponse(ME),
+      '/messages': () =>
+        sseResponse([
+          sse('progress', { type: 'authorized', departments: ['HR'], denied: [], sources: ['database'] }),
+          sse('progress', { type: 'department_started', department: 'HR', capability: 'SQL' }),
+          sse('progress', { type: 'sql_context', department: 'HR', examples: 5, tables: 4 }),
+          sse('progress', {
+            type: 'sql_attempt',
+            department: 'HR',
+            attempt: 1,
+            status: 'rejected',
+            code: 'rejected:select_star',
+          }),
+          sse('progress', { type: 'sql_attempt', department: 'HR', attempt: 2, status: 'ok', rows: 2 }),
+          sse('answer', DATA_ANSWER),
+        ]),
+    })
+    renderWithProviders(<AssistantPage />, '/assistant')
+
+    const user = await askQuestion('Employees per department?')
+
+    const answer = await screen.findByRole('article', { name: 'Assistant answer' })
+    const result = await within(answer).findByRole('region', { name: 'Database result HD1' })
+    const table = within(result).getByRole('table', {
+      name: 'Database result · Human Resources · 2 rows',
+    })
+    expect(within(table).getByRole('columnheader', { name: 'Department' })).toBeInTheDocument()
+    expect(within(table).getByRole('columnheader', { name: 'Avg vacation hours' })).toBeInTheDocument()
+    expect(within(table).getByRole('cell', { name: '1,234.57' })).toBeInTheDocument()
+    expect(within(result).getByRole('img', { name: 'Chart: Employees by department' })).toBeInTheDocument()
+    expect(within(result).queryByText('SQL query')).toBeNull()
+    expect(within(answer).getByText(/AdventureWorks sample database/)).toBeInTheDocument()
+
+    await user.click(within(answer).getByRole('button', { name: /Worked through 5 steps/ }))
+    const steps = within(answer).getByRole('list', { name: 'Steps' })
+    expect(within(steps).getByText('Checked access for Human Resources (database)')).toBeInTheDocument()
+    expect(within(steps).getByText('Querying the Human Resources database')).toBeInTheDocument()
+    expect(
+      within(steps).getByText('Human Resources: query rejected by the SQL safety check — correcting'),
+    ).toBeInTheDocument()
+    expect(within(steps).getByText('Human Resources: query returned 2 rows')).toBeInTheDocument()
+  })
+
+  it('shows the SQL only when the server includes it (sql:view)', async () => {
+    const sql =
+      'SELECT TOP 500 d.Name AS department, COUNT(*) AS employees FROM HumanResources.Department AS d'
+    mockApi({
+      '/api/v1/me': () =>
+        jsonResponse({
+          ...ME,
+          roles: ['hr_analyst', 'platform_admin'],
+          permissions: ['hr:read', 'sql:view'],
+        }),
+      '/messages': () =>
+        sseResponse([sse('answer', { ...DATA_ANSWER, data: [{ ...DATA_ANSWER.data[0], sql }] })]),
+    })
+    renderWithProviders(<AssistantPage />, '/assistant')
+
+    const user = await askQuestion('Employees per department?')
+
+    const result = await screen.findByRole('region', { name: 'Database result HD1' })
+    await user.click(within(result).getByText('SQL query'))
+    expect(within(result).getByText(sql)).toBeVisible()
+  })
 })
+
+const DATA_ANSWER = {
+  status: 'answered',
+  answer: 'Production has the most employees (**179**).',
+  citations: [],
+  data: [
+    {
+      ref: 'HD1',
+      department: 'HR',
+      columns: ['department', 'employees', 'avg_vacation_hours'],
+      rows: [
+        ['Production', 179, 1234.5678],
+        ['Sales', 18, null],
+      ],
+      row_count: 2,
+      truncated: false,
+      tables: ['humanresources.department'],
+      chart: { type: 'bar', x: 'department', y: ['employees'], title: 'Employees by department' },
+      sql: null,
+    },
+  ],
+  departments: ['HR'],
+  notes: [
+    'Figures are computed from the Microsoft AdventureWorks sample database (orders until 2014-06-30), not from live company systems.',
+  ],
+  router_source: 'jev:jev-1.14.0',
+}

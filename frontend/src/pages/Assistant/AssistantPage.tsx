@@ -4,22 +4,27 @@ import { useAssistantChat, type Turn } from '../../hooks/useAssistantChat'
 import type { Department } from '../../types/api'
 import type { AnswerStatus, ClarificationRequest, ProgressEvent } from '../../types/assistant'
 import { AnswerMarkdown } from './AnswerMarkdown'
+import { DataResult } from './DataResult'
+import { DEPARTMENT_LABELS } from './labels'
 
 const MAX_QUESTION_CHARS = 2000
-
-const DEPARTMENT_LABELS: Record<Department, string> = {
-  SALES: 'Sales',
-  HR: 'Human Resources',
-  PURCHASING: 'Purchasing',
-}
 
 const EXAMPLES: Record<Department, string[]> = {
   SALES: [
     "What were Nike's revenues in fiscal 2026?",
     'How should sales reps qualify a deal with MEDDPPICC?',
+    'Which 5 territories had the highest revenue in 2013?',
   ],
-  HR: ['How long is the probation period for new team members?', 'What does the relocation policy say?'],
-  PURCHASING: ['What are the bicycle reflector requirements?', 'How do we engage consultants?'],
+  HR: [
+    'How long is the probation period for new team members?',
+    'What does the relocation policy say?',
+    'How many current employees does each department have?',
+  ],
+  PURCHASING: [
+    'What are the bicycle reflector requirements?',
+    'How do we engage consultants?',
+    'Which 10 vendors received the most spend?',
+  ],
 }
 
 const STATUS_STYLES: Record<AnswerStatus, { label: string; className: string }> = {
@@ -183,6 +188,9 @@ function TurnView({
               ))}
             </div>
             <AnswerMarkdown text={turn.answer.answer} citations={turn.answer.citations} />
+            {turn.answer.data?.map((data) => (
+              <DataResult key={data.ref} data={data} />
+            ))}
             {turn.answer.notes.length > 0 && (
               <ul aria-label="Notes" className="space-y-1 rounded-lg bg-slate-50 p-3 text-xs text-slate-600">
                 {turn.answer.notes.map((note) => (
@@ -211,19 +219,39 @@ function describe(event: ProgressEvent): string {
       return event.departments.length
         ? `Routing to ${event.departments.map((d) => DEPARTMENT_LABELS[d]).join(' and ')}`
         : 'Working out which department this concerns'
-    case 'authorized':
+    case 'authorized': {
+      const names = event.departments.map((d) => DEPARTMENT_LABELS[d]).join(', ')
+      const using = describeSources(event.sources)
       return event.denied.length
-        ? `Checked access — searching ${event.departments.map((d) => DEPARTMENT_LABELS[d]).join(', ')}, no access to ${event.denied.map((d) => DEPARTMENT_LABELS[d]).join(', ')}`
-        : `Checked access for ${event.departments.map((d) => DEPARTMENT_LABELS[d]).join(', ')}`
+        ? `Checked access — using ${names}${using}, no access to ${event.denied.map((d) => DEPARTMENT_LABELS[d]).join(', ')}`
+        : `Checked access for ${names}${using}`
+    }
     case 'department_started':
-      return `Searching ${DEPARTMENT_LABELS[event.department]} documents`
+      return event.capability === 'SQL'
+        ? `Querying the ${DEPARTMENT_LABELS[event.department]} database`
+        : `Searching ${DEPARTMENT_LABELS[event.department]} documents`
+    case 'sql_context':
+      return `${DEPARTMENT_LABELS[event.department]}: found ${event.examples} similar verified queries and ${event.tables} relevant tables`
+    case 'sql_attempt':
+      if (event.status === 'ok')
+        return `${DEPARTMENT_LABELS[event.department]}: query returned ${event.rows ?? 0} row${event.rows === 1 ? '' : 's'}`
+      return event.status === 'rejected'
+        ? `${DEPARTMENT_LABELS[event.department]}: query rejected by the SQL safety check — correcting`
+        : `${DEPARTMENT_LABELS[event.department]}: database error — correcting the query`
     case 'retrieval':
       return `${DEPARTMENT_LABELS[event.department]}: found ${event.results} relevant passages${event.attempt > 1 ? ` (search ${event.attempt})` : ''}`
     case 'query_rewritten':
       return `${DEPARTMENT_LABELS[event.department]}: refining the search`
     case 'department_finished':
-      return `${DEPARTMENT_LABELS[event.department]}: answer drafted`
+      return event.capability === 'SQL'
+        ? `${DEPARTMENT_LABELS[event.department]}: data answer drafted`
+        : `${DEPARTMENT_LABELS[event.department]}: answer drafted`
   }
+}
+
+function describeSources(sources: ('documents' | 'database')[] | undefined): string {
+  if (!sources || (sources.length === 1 && sources[0] === 'documents')) return ''
+  return sources.length > 1 ? ' (documents and database)' : ' (database)'
 }
 
 function Spinner() {
