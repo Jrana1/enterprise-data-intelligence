@@ -81,7 +81,12 @@ class FakeExecutor:
         if self.error is not None:
             raise self.error
         rows = [{"territory": "Southwest", "revenue": 10.5}, {"territory": "Canada", "revenue": 7}]
-        return QueryResult(rows=rows, truncated=False, columns=("territory", "revenue"))
+        return QueryResult(
+            rows=rows,
+            truncated=False,
+            columns=("territory", "revenue"),
+            records=[tuple(r.values()) for r in rows],
+        )
 
 
 class RecordingToolbox(SqlToolbox):

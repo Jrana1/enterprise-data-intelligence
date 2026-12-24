@@ -60,7 +60,7 @@ def test_base_level_ddl_never_mentions_sensitive_columns() -> None:
 
 def test_required_permission_is_the_weakest_level_that_validates() -> None:
     headcount = "SELECT COUNT(*) AS n FROM HumanResources.Employee AS e"
-    pay = "SELECT AVG(p.Rate) AS r FROM HumanResources.EmployeePayHistory AS p"
+    pay = "SELECT AVG(p.Rate) AS r FROM HumanResources.EmployeePayHistory AS p HAVING COUNT(*) >= 5"
 
     assert required_permission_for_sql(headcount, HR)[0] is Permission.HR_READ
     assert required_permission_for_sql(pay, HR) == (

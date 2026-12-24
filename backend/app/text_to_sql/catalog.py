@@ -8,7 +8,9 @@ join relationships, a business glossary, documentation notes and reviewed questi
 permitted metadata ever reaches a prompt, the agent memory or the SQL validator's allowlist.
 """
 
+import json
 import re
+from collections.abc import Mapping
 from functools import cache
 from pathlib import Path
 from typing import Self
@@ -22,8 +24,10 @@ from app.security.permissions import (
     Permission,
     Principal,
 )
+from app.text_to_sql.validator import SqlPolicy
 
 CATALOG_DIR = Path(__file__).resolve().parent / "catalogs"
+SCHEMA_SNAPSHOT = CATALOG_DIR / "schema_snapshot.json"
 _TABLE_NAME = re.compile(r"^[A-Za-z][A-Za-z0-9_]*\.[A-Za-z][A-Za-z0-9_]*$")
 _COLUMN_NAME = re.compile(r"^[A-Za-z][A-Za-z0-9_]*$")
 _RELATIONSHIP = re.compile(r"^\s*([\w.]+)\.(\w+)\s*=\s*([\w.]+)\.(\w+)\s*$")
@@ -52,6 +56,8 @@ class ColumnSpec(BaseModel):
     type: str = Field(min_length=1, max_length=40)
     description: str = Field(default="", max_length=500)
     permission: Permission | None = None
+    # Pay and personal attributes: only inside aggregates of groups of >= 5 rows.
+    aggregate_only: bool = False
 
 
 class TableSpec(BaseModel):
@@ -148,12 +154,30 @@ class DepartmentCatalog(BaseModel):
             for name, table in self.tables.items()
         }
 
+    def sql_policy(self, snapshot: Mapping[str, frozenset[str]] | None = None) -> SqlPolicy:
+        """Validator policy of this (already caller-filtered) catalog."""
+        known = snapshot if snapshot is not None else schema_snapshot()
+        tables = {name.lower() for name in self.tables}
+        return SqlPolicy(
+            allowed=self.column_allowlist(),
+            known={t: known[t] for t in tables if t in known},
+            aggregate_only=frozenset(
+                f"{name.lower()}.{column.lower()}"
+                for name, table in self.tables.items()
+                for column, spec in table.columns.items()
+                if spec.aggregate_only
+            ),
+        )
+
     def ddl(self, table_name: str) -> str:
         """Pseudo-DDL with descriptions, as shown to the SQL model."""
         table = self.tables[table_name]
         lines = [f"-- {table.description}" if table.description else "", f"TABLE {table_name} ("]
         for column_name, column in table.columns.items():
-            note = f"  -- {column.description}" if column.description else ""
+            detail = column.description
+            if column.aggregate_only:
+                detail = f"{detail} Aggregates only (HAVING COUNT(*) >= 5).".strip()
+            note = f"  -- {detail}" if detail else ""
             lines.append(f"  {_quote(column_name)} {column.type},{note}")
         lines.append(")")
         return "\n".join(line for line in lines if line)
@@ -188,3 +212,13 @@ def load_catalog(department: Department, directory: Path = CATALOG_DIR) -> Depar
 def default_catalogs() -> dict[Department, DepartmentCatalog]:
     """All department catalogs shipped with the application (loaded once)."""
     return {department: load_catalog(department) for department in Department}
+
+
+@cache
+def schema_snapshot(path: Path = SCHEMA_SNAPSHOT) -> Mapping[str, frozenset[str]]:
+    """All real columns (lower-case) of the catalog tables, from `schema_snapshot.json`."""
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8"))["tables"]
+    except (OSError, ValueError, KeyError) as exc:
+        raise CatalogError(f"{path.name}: {exc}") from exc
+    return {table.lower(): frozenset(c.lower() for c in columns) for table, columns in raw.items()}

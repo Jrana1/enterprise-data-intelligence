@@ -11,6 +11,7 @@ from app.text_to_sql.catalog import (
     DepartmentCatalog,
     default_catalogs,
     load_catalog,
+    schema_snapshot,
 )
 
 HR_ANALYST = Principal(subject="h", roles=frozenset({"hr_analyst"}))
@@ -105,3 +106,25 @@ def test_ddl_quotes_reserved_column_names():
 
     assert "[Group] nvarchar" in ddl
     assert ddl.startswith("-- Sales territories")
+
+
+def test_schema_snapshot_covers_every_catalog_column():
+    snapshot = schema_snapshot()
+    for catalog in default_catalogs().values():
+        for table, columns in catalog.column_allowlist().items():
+            assert table in snapshot, table
+            assert columns <= snapshot[table], (table, columns - snapshot[table])
+        # Hidden columns are known to the validator, so they resolve to their real table.
+        policy = catalog.sql_policy()
+        assert set(policy.known) == set(policy.allowed)
+
+
+def test_aggregate_only_columns_are_flagged_for_pay_and_personal_attributes():
+    policy = default_catalogs()[Department.HR].visible_to(HR_MANAGER).sql_policy()
+
+    assert policy.aggregate_only == {
+        "humanresources.employeepayhistory.rate",
+        "humanresources.employee.gender",
+        "humanresources.employee.birthdate",
+        "humanresources.employee.maritalstatus",
+    }

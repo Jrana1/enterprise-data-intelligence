@@ -1,0 +1,330 @@
+{
+ "_comment": "All real columns of the catalog tables, generated from INFORMATION_SCHEMA by python -m app.text_to_sql.schema_snapshot. The SQL validator resolves column names against these lists; regenerate when catalogs or the database schema change.",
+ "tables": {
+  "humanresources.department": [
+   "DepartmentID",
+   "Name",
+   "GroupName",
+   "ModifiedDate"
+  ],
+  "humanresources.employee": [
+   "BusinessEntityID",
+   "NationalIDNumber",
+   "LoginID",
+   "OrganizationNode",
+   "OrganizationLevel",
+   "JobTitle",
+   "BirthDate",
+   "MaritalStatus",
+   "Gender",
+   "HireDate",
+   "SalariedFlag",
+   "VacationHours",
+   "SickLeaveHours",
+   "CurrentFlag",
+   "rowguid",
+   "ModifiedDate"
+  ],
+  "humanresources.employeedepartmenthistory": [
+   "BusinessEntityID",
+   "DepartmentID",
+   "ShiftID",
+   "StartDate",
+   "EndDate",
+   "ModifiedDate"
+  ],
+  "humanresources.employeepayhistory": [
+   "BusinessEntityID",
+   "RateChangeDate",
+   "Rate",
+   "PayFrequency",
+   "ModifiedDate"
+  ],
+  "humanresources.shift": [
+   "ShiftID",
+   "Name",
+   "StartTime",
+   "EndTime",
+   "ModifiedDate"
+  ],
+  "humanresources.vemployeedepartment": [
+   "BusinessEntityID",
+   "Title",
+   "FirstName",
+   "MiddleName",
+   "LastName",
+   "Suffix",
+   "JobTitle",
+   "Department",
+   "GroupName",
+   "StartDate"
+  ],
+  "production.location": [
+   "LocationID",
+   "Name",
+   "CostRate",
+   "Availability",
+   "ModifiedDate"
+  ],
+  "production.product": [
+   "ProductID",
+   "Name",
+   "ProductNumber",
+   "MakeFlag",
+   "FinishedGoodsFlag",
+   "Color",
+   "SafetyStockLevel",
+   "ReorderPoint",
+   "StandardCost",
+   "ListPrice",
+   "Size",
+   "SizeUnitMeasureCode",
+   "WeightUnitMeasureCode",
+   "Weight",
+   "DaysToManufacture",
+   "ProductLine",
+   "Class",
+   "Style",
+   "ProductSubcategoryID",
+   "ProductModelID",
+   "SellStartDate",
+   "SellEndDate",
+   "DiscontinuedDate",
+   "rowguid",
+   "ModifiedDate"
+  ],
+  "production.productcategory": [
+   "ProductCategoryID",
+   "Name",
+   "rowguid",
+   "ModifiedDate"
+  ],
+  "production.productinventory": [
+   "ProductID",
+   "LocationID",
+   "Shelf",
+   "Bin",
+   "Quantity",
+   "rowguid",
+   "ModifiedDate"
+  ],
+  "production.productsubcategory": [
+   "ProductSubcategoryID",
+   "ProductCategoryID",
+   "Name",
+   "rowguid",
+   "ModifiedDate"
+  ],
+  "purchasing.productvendor": [
+   "ProductID",
+   "BusinessEntityID",
+   "AverageLeadTime",
+   "StandardPrice",
+   "LastReceiptCost",
+   "LastReceiptDate",
+   "MinOrderQty",
+   "MaxOrderQty",
+   "OnOrderQty",
+   "UnitMeasureCode",
+   "ModifiedDate"
+  ],
+  "purchasing.purchaseorderdetail": [
+   "PurchaseOrderID",
+   "PurchaseOrderDetailID",
+   "DueDate",
+   "OrderQty",
+   "ProductID",
+   "UnitPrice",
+   "LineTotal",
+   "ReceivedQty",
+   "RejectedQty",
+   "StockedQty",
+   "ModifiedDate"
+  ],
+  "purchasing.purchaseorderheader": [
+   "PurchaseOrderID",
+   "RevisionNumber",
+   "Status",
+   "EmployeeID",
+   "VendorID",
+   "ShipMethodID",
+   "OrderDate",
+   "ShipDate",
+   "SubTotal",
+   "TaxAmt",
+   "Freight",
+   "TotalDue",
+   "ModifiedDate"
+  ],
+  "purchasing.shipmethod": [
+   "ShipMethodID",
+   "Name",
+   "ShipBase",
+   "ShipRate",
+   "rowguid",
+   "ModifiedDate"
+  ],
+  "purchasing.vendor": [
+   "BusinessEntityID",
+   "AccountNumber",
+   "Name",
+   "CreditRating",
+   "PreferredVendorStatus",
+   "ActiveFlag",
+   "PurchasingWebServiceURL",
+   "ModifiedDate"
+  ],
+  "purchasing.vvendorwithaddresses": [
+   "BusinessEntityID",
+   "Name",
+   "AddressType",
+   "AddressLine1",
+   "AddressLine2",
+   "City",
+   "StateProvinceName",
+   "PostalCode",
+   "CountryRegionName"
+  ],
+  "sales.currency": [
+   "CurrencyCode",
+   "Name",
+   "ModifiedDate"
+  ],
+  "sales.currencyrate": [
+   "CurrencyRateID",
+   "CurrencyRateDate",
+   "FromCurrencyCode",
+   "ToCurrencyCode",
+   "AverageRate",
+   "EndOfDayRate",
+   "ModifiedDate"
+  ],
+  "sales.customer": [
+   "CustomerID",
+   "PersonID",
+   "StoreID",
+   "TerritoryID",
+   "AccountNumber",
+   "rowguid",
+   "ModifiedDate"
+  ],
+  "sales.salesorderdetail": [
+   "SalesOrderID",
+   "SalesOrderDetailID",
+   "CarrierTrackingNumber",
+   "OrderQty",
+   "ProductID",
+   "SpecialOfferID",
+   "UnitPrice",
+   "UnitPriceDiscount",
+   "LineTotal",
+   "rowguid",
+   "ModifiedDate"
+  ],
+  "sales.salesorderheader": [
+   "SalesOrderID",
+   "RevisionNumber",
+   "OrderDate",
+   "DueDate",
+   "ShipDate",
+   "Status",
+   "OnlineOrderFlag",
+   "SalesOrderNumber",
+   "PurchaseOrderNumber",
+   "AccountNumber",
+   "CustomerID",
+   "SalesPersonID",
+   "TerritoryID",
+   "BillToAddressID",
+   "ShipToAddressID",
+   "ShipMethodID",
+   "CreditCardID",
+   "CreditCardApprovalCode",
+   "CurrencyRateID",
+   "SubTotal",
+   "TaxAmt",
+   "Freight",
+   "TotalDue",
+   "Comment",
+   "rowguid",
+   "ModifiedDate"
+  ],
+  "sales.salesorderheadersalesreason": [
+   "SalesOrderID",
+   "SalesReasonID",
+   "ModifiedDate"
+  ],
+  "sales.salesperson": [
+   "BusinessEntityID",
+   "TerritoryID",
+   "SalesQuota",
+   "Bonus",
+   "CommissionPct",
+   "SalesYTD",
+   "SalesLastYear",
+   "rowguid",
+   "ModifiedDate"
+  ],
+  "sales.salespersonquotahistory": [
+   "BusinessEntityID",
+   "QuotaDate",
+   "SalesQuota",
+   "rowguid",
+   "ModifiedDate"
+  ],
+  "sales.salesreason": [
+   "SalesReasonID",
+   "Name",
+   "ReasonType",
+   "ModifiedDate"
+  ],
+  "sales.salesterritory": [
+   "TerritoryID",
+   "Name",
+   "CountryRegionCode",
+   "Group",
+   "SalesYTD",
+   "SalesLastYear",
+   "CostYTD",
+   "CostLastYear",
+   "rowguid",
+   "ModifiedDate"
+  ],
+  "sales.specialoffer": [
+   "SpecialOfferID",
+   "Description",
+   "DiscountPct",
+   "Type",
+   "Category",
+   "StartDate",
+   "EndDate",
+   "MinQty",
+   "MaxQty",
+   "rowguid",
+   "ModifiedDate"
+  ],
+  "sales.specialofferproduct": [
+   "SpecialOfferID",
+   "ProductID",
+   "rowguid",
+   "ModifiedDate"
+  ],
+  "sales.store": [
+   "BusinessEntityID",
+   "Name",
+   "SalesPersonID",
+   "Demographics",
+   "rowguid",
+   "ModifiedDate"
+  ],
+  "sales.vsalespersonsalesbyfiscalyears": [
+   "SalesPersonID",
+   "FullName",
+   "JobTitle",
+   "SalesTerritory",
+   "2002",
+   "2003",
+   "2004"
+  ]
+ }
+}

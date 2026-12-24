@@ -143,7 +143,7 @@ class SqlToolbox:
     async def run_sql(self, sql: str, department: Department, principal: Principal) -> SqlRun:
         catalog = self.catalog_for(department, principal)
         try:
-            validated = validate_sql(sql, catalog.column_allowlist(), max_rows=self._max_rows)
+            validated = validate_sql(sql, catalog.sql_policy(), max_rows=self._max_rows)
         except SqlValidationError as exc:
             raise SqlToolError(f"rejected:{exc.rule.value}", exc.detail) from exc
         started = time.perf_counter()
@@ -159,8 +159,8 @@ class SqlToolbox:
         except QueryExecutionError as exc:
             hint = SQLSTATE_HINTS.get(exc.sqlstate or "", "the database could not run the query")
             raise SqlToolError(f"database_error:{exc.sqlstate or 'unknown'}", hint) from exc
-        columns = list(result.columns) or (list(result.rows[0]) if result.rows else [])
-        rows = [[to_json_value(row.get(c)) for c in columns] for row in result.rows]
+        columns = list(result.columns)
+        rows = [[to_json_value(value) for value in record] for record in result.records]
         return SqlRun(
             sql=validated.sql,
             columns=columns,

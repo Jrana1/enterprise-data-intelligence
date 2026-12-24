@@ -4,11 +4,16 @@ A statement passes only if all hold:
 
 - it parses as T-SQL, is exactly one statement, and is a SELECT (CTEs and UNION/INTERSECT/EXCEPT
   of SELECTs allowed);
-- it contains no write/DDL/EXEC/INTO, variables (``@x``, ``@@VERSION``), table hints, table
-  functions (``OPENROWSET`` ...), cross-database or linked-server names, or functions outside the
-  allowlist (system/metadata functions are not allowed);
-- every table is a schema-qualified table of the caller's visible catalog, and every column
-  resolves (via SQLGlot's qualifier) to a column of that catalog; ``SELECT *`` is rejected;
+- it contains no write/DDL/EXEC/INTO, variables (``@x``, ``@@VERSION``), table hints, query
+  hints (``OPTION``), ``FOR XML/JSON``, table functions (``OPENROWSET`` ...), ``APPLY``, joins
+  without a condition, cross-database or linked-server names, or functions outside the allowlist;
+- every table is a schema-qualified table of the caller's visible catalog (CTE references are
+  resolved per scope); every column is qualified with a table alias and resolves - against
+  *all* real columns of the table, as SQL Server resolves it - to a column the caller may read;
+  ``SELECT *`` is rejected; output columns have unique, non-empty names;
+- columns marked aggregate-only (pay, personal attributes) are used only inside aggregate
+  functions (or passed through a CTE/derived table to one), in queries that keep only groups of
+  at least ``min_group_size`` rows (``HAVING COUNT(*) >= 5``);
 - a ``TOP`` limit is enforced (added, or lowered to ``max_rows``).
 
 The SQL that is executed is re-generated from the validated syntax tree (without comments), so
@@ -17,17 +22,19 @@ show to the model for correction: it never contains data.
 """
 
 import re
-from collections.abc import Mapping
-from dataclasses import dataclass
+from collections.abc import Iterable, Mapping
+from dataclasses import dataclass, field
 from enum import StrEnum
+from typing import Any
 
 import sqlglot
 from sqlglot import exp
 from sqlglot.errors import OptimizeError, ParseError, SqlglotError
 from sqlglot.optimizer.qualify import qualify
-from sqlglot.optimizer.scope import traverse_scope
+from sqlglot.optimizer.scope import Scope, traverse_scope
 
 MAX_SQL_CHARS = 10_000
+MAX_JOINS = 10
 
 ALLOWED_FUNCTIONS = frozenset(
     [
@@ -81,9 +88,9 @@ ALLOWED_FUNCTIONS = frozenset(
         "MONTH",
         "NTILE",
         "NULLIF",
-        "PERCENT_RANK",
         "PERCENTILE_CONT",
         "PERCENTILE_DISC",
+        "PERCENT_RANK",
         "POWER",
         "RANK",
         "REPLACE",
@@ -132,6 +139,8 @@ _FORBIDDEN_NODES: tuple[type[exp.Expression], ...] = (
     exp.Placeholder,
     exp.WithTableHint,
     exp.Lock,
+    exp.QueryOption,
+    exp.ForClause,
 )
 _FUNCTION_NAME = re.compile(r"^\s*([A-Za-z_][A-Za-z0-9_]*)\s*\(")
 
@@ -144,9 +153,14 @@ class Rule(StrEnum):
     FORBIDDEN_CONSTRUCT = "forbidden_construct"
     FUNCTION_NOT_ALLOWED = "function_not_allowed"
     SELECT_STAR = "select_star"
+    JOIN_NOT_ALLOWED = "join_not_allowed"
     TABLE_NOT_QUALIFIED = "table_not_qualified"
     TABLE_NOT_ALLOWED = "table_not_allowed"
+    COLUMN_NOT_QUALIFIED = "column_not_qualified"
     COLUMN_NOT_ALLOWED = "column_not_allowed"
+    OUTPUT_COLUMNS = "output_columns"
+    AGGREGATE_ONLY = "aggregate_only"
+    MIN_GROUP_SIZE = "min_group_size"
     TOP_NOT_SUPPORTED = "top_not_supported"
 
 
@@ -160,19 +174,29 @@ class SqlValidationError(ValueError):
 
 
 @dataclass(frozen=True)
+class SqlPolicy:
+    """What a caller's SQL may read; all names lower-case.
+
+    ``allowed``: ``schema.table`` -> columns the caller may read. ``known``: ``schema.table`` ->
+    every real column of that table (resolution must see hidden columns to reject them).
+    ``aggregate_only``: ``schema.table.column`` usable only inside aggregates of large groups.
+    """
+
+    allowed: Mapping[str, frozenset[str]]
+    known: Mapping[str, frozenset[str]]
+    aggregate_only: frozenset[str] = field(default_factory=frozenset)
+    min_group_size: int = 5
+
+
+@dataclass(frozen=True)
 class ValidatedSql:
     sql: str
     tables: tuple[str, ...]
     row_limit: int
 
 
-def validate_sql(
-    sql: str, allowlist: Mapping[str, frozenset[str]], *, max_rows: int
-) -> ValidatedSql:
-    """Validates ``sql`` against ``allowlist`` (lower-case ``schema.table`` -> columns).
-
-    Returns the SQL to execute. Raises :class:`SqlValidationError` otherwise.
-    """
+def validate_sql(sql: str, policy: SqlPolicy, *, max_rows: int) -> ValidatedSql:
+    """Returns the SQL to execute, or raises :class:`SqlValidationError`."""
     if len(sql) > MAX_SQL_CHARS:
         raise SqlValidationError(Rule.TOO_LONG, f"SQL longer than {MAX_SQL_CHARS} characters")
     try:
@@ -186,8 +210,13 @@ def validate_sql(
         raise SqlValidationError(Rule.NOT_SELECT, "only SELECT queries are allowed")
 
     _check_nodes(tree)
-    tables = _check_tables(tree, allowlist)
-    _check_columns(tree, allowlist)
+    _check_joins(tree)
+    tables = _check_tables(tree, policy.allowed)
+    _check_qualified_columns(tree)
+    _check_output_columns(tree)
+    qualified = _check_columns(tree, policy)
+    if policy.aggregate_only:
+        _check_aggregate_only(qualified, policy)
     limited = _enforce_top(tree, max_rows)
     return ValidatedSql(
         sql=limited.sql(dialect="tsql", comments=False),
@@ -225,12 +254,21 @@ def function_name(node: exp.Func) -> str | None:
     return keyword if keyword.isidentifier() else None
 
 
-def _cte_names(tree: exp.Expression) -> set[str]:
-    return {cte.alias_or_name.lower() for cte in tree.find_all(exp.CTE)}
+def _check_joins(tree: exp.Expression) -> None:
+    joins = list(tree.find_all(exp.Join))
+    if len(joins) > MAX_JOINS:
+        raise SqlValidationError(Rule.JOIN_NOT_ALLOWED, f"at most {MAX_JOINS} joins")
+    for join in joins:
+        if isinstance(join.this, exp.Lateral):
+            raise SqlValidationError(Rule.JOIN_NOT_ALLOWED, "CROSS/OUTER APPLY is not allowed")
+        if join.args.get("on") is None and not join.args.get("using"):
+            raise SqlValidationError(
+                Rule.JOIN_NOT_ALLOWED,
+                "every JOIN needs an ON condition (no CROSS JOIN or comma-separated tables)",
+            )
 
 
-def _check_tables(tree: exp.Expression, allowlist: Mapping[str, frozenset[str]]) -> set[str]:
-    ctes = _cte_names(tree)
+def _check_tables(tree: exp.Expression, allowed: Mapping[str, frozenset[str]]) -> set[str]:
     used: set[str] = set()
     for table in tree.find_all(exp.Table):
         if not isinstance(table.this, exp.Identifier):
@@ -239,48 +277,184 @@ def _check_tables(tree: exp.Expression, allowlist: Mapping[str, frozenset[str]])
             raise SqlValidationError(
                 Rule.FORBIDDEN_CONSTRUCT, "database or server names are not allowed"
             )
-        name = table.name.lower()
-        if not table.db:
-            if name in ctes:
-                continue
-            raise SqlValidationError(
-                Rule.TABLE_NOT_QUALIFIED,
-                f"use schema-qualified table names, e.g. Sales.{table.name}",
-            )
-        qualified = f"{table.db.lower()}.{name}"
-        if qualified not in allowlist:
-            raise SqlValidationError(
-                Rule.TABLE_NOT_ALLOWED, f"table {table.db}.{table.name} is not available"
-            )
-        used.add(qualified)
+        if table.db:
+            qualified = f"{table.db.lower()}.{table.name.lower()}"
+            if qualified not in allowed:
+                raise SqlValidationError(
+                    Rule.TABLE_NOT_ALLOWED, f"table {table.db}.{table.name} is not available"
+                )
+            used.add(qualified)
+    # Unqualified names must be CTEs visible in their scope (a forward reference to a later CTE
+    # resolves to a database object in SQL Server, e.g. a system view).
+    for scope in traverse_scope(tree):
+        for source in scope.sources.values():
+            if isinstance(source, exp.Table) and not source.db:
+                raise SqlValidationError(
+                    Rule.TABLE_NOT_QUALIFIED,
+                    f"use schema-qualified table names, e.g. Sales.{source.name}",
+                )
     if not used:
         raise SqlValidationError(Rule.TABLE_NOT_ALLOWED, "the query must read a catalog table")
     return used
 
 
-def _check_columns(tree: exp.Expression, allowlist: Mapping[str, frozenset[str]]) -> None:
-    nested: dict[str, dict[str, dict[str, str]]] = {}
-    for qualified, columns in allowlist.items():
-        db, table = qualified.split(".", 1)
-        nested.setdefault(db, {})[table] = dict.fromkeys(columns, "UNKNOWN")
-    schema: dict[str, object] = dict(nested)
+def _output_names(node: exp.Expression) -> list[str]:
+    select = node if isinstance(node, exp.Select) else node.find(exp.Select)
+    return [e.alias_or_name for e in select.expressions] if select is not None else []
+
+
+def _check_qualified_columns(tree: exp.Expression) -> None:
+    """Every column carries a table alias; only ORDER BY may name an output column."""
+    for column in tree.find_all(exp.Column):
+        if column.table:
+            continue
+        order = column.find_ancestor(exp.Order)
+        owner = order.parent if order is not None else None
+        if isinstance(owner, exp.Select | exp.SetOperation) and column.name.lower() in {
+            n.lower() for n in _output_names(owner)
+        }:
+            continue
+        raise SqlValidationError(
+            Rule.COLUMN_NOT_QUALIFIED,
+            f"qualify column {column.name} with its table alias (e.g. h.{column.name})",
+        )
+
+
+def _check_output_columns(tree: exp.Expression) -> None:
+    names = _output_names(tree)
+    lowered = [n.lower() for n in names]
+    if any(not n or n == "*" for n in names) or len(set(lowered)) != len(lowered):
+        raise SqlValidationError(
+            Rule.OUTPUT_COLUMNS, "give every output column a unique alias (AS name)"
+        )
+
+
+def _check_columns(tree: exp.Expression, policy: SqlPolicy) -> exp.Expression:
+    schema: dict[str, dict[str, dict[str, str]]] = {}
+    for table in policy.allowed:
+        known = policy.known.get(table)
+        if known is None:
+            # Without the full column list hidden columns could resolve elsewhere: fail closed.
+            raise SqlValidationError(Rule.TABLE_NOT_ALLOWED, f"table {table} is not available")
+        db, name = table.split(".", 1)
+        schema.setdefault(db, {})[name] = dict.fromkeys(known, "UNKNOWN")
+    mapping: dict[str, object] = dict(schema)
     try:
-        qualified_tree = qualify(
-            tree.copy(), schema=schema, dialect="tsql", validate_qualify_columns=True
+        qualified = qualify(
+            tree.copy(), schema=mapping, dialect="tsql", validate_qualify_columns=True
         )
     except OptimizeError as exc:
         raise SqlValidationError(Rule.COLUMN_NOT_ALLOWED, _first_line(exc)) from exc
-    # Belt and braces: every column read from a base table must be in that table's allowlist.
-    for scope in traverse_scope(qualified_tree):
+    for scope in traverse_scope(qualified):
         for column in scope.columns:
             source = scope.sources.get(column.table)
             if isinstance(source, exp.Table):
                 table = f"{source.db.lower()}.{source.name.lower()}"
-                if column.name.lower() not in allowlist.get(table, frozenset()):
+                if column.name.lower() not in policy.allowed.get(table, frozenset()):
                     raise SqlValidationError(
                         Rule.COLUMN_NOT_ALLOWED,
                         f"column {column.name} of {source.db}.{source.name} is not available",
                     )
+    return qualified
+
+
+def _base_columns(column: exp.Column, scope: Scope, depth: int = 0) -> set[str]:
+    """``schema.table.column`` names a column ultimately reads (through CTEs/derived tables)."""
+    if depth > 20:
+        return set()
+    source = scope.sources.get(column.table)
+    if isinstance(source, exp.Table):
+        return {f"{source.db.lower()}.{source.name.lower()}.{column.name.lower()}"}
+    if not isinstance(source, Scope):
+        return set()
+    branches = _select_branches(source)
+    position: int | None = None
+    found: set[str] = set()
+    for branch in branches:
+        select = branch.expression
+        if not isinstance(select, exp.Select):
+            continue
+        names = [e.alias_or_name.lower() for e in select.expressions]
+        if position is None:
+            if column.name.lower() not in names:
+                return found
+            position = names.index(column.name.lower())
+        if position < len(select.expressions):
+            for inner in select.expressions[position].find_all(exp.Column):
+                found |= _base_columns(inner, branch, depth + 1)
+    return found
+
+
+def _select_branches(scope: Scope) -> list[Scope]:
+    """The SELECT scopes of a (possibly nested) UNION/INTERSECT/EXCEPT, or the scope itself."""
+    if not scope.set_operation_scopes:
+        return [scope]
+    return [b for child in scope.set_operation_scopes for b in _select_branches(child)]
+
+
+def _in_aggregate(column: exp.Column) -> bool:
+    node: Any = column.parent
+    while node is not None and not isinstance(node, exp.Select):
+        if isinstance(node, exp.AggFunc) and not isinstance(node.parent, exp.Window):
+            return True
+        node = node.parent
+    return False
+
+
+def _is_passthrough(column: exp.Column, scope: Scope) -> bool:
+    """A bare column projected by a CTE or derived table (aggregated further out)."""
+    if not (scope.is_cte or scope.is_derived_table):
+        return False
+    parent = column.parent
+    projection = parent if isinstance(parent, exp.Alias) else column
+    return isinstance(scope.expression, exp.Select) and projection in scope.expression.expressions
+
+
+def _has_min_group(select: exp.Select, minimum: int) -> bool:
+    having = select.args.get("having")
+    if having is None:
+        return False
+    conditions = list(having.this.flatten()) if isinstance(having.this, exp.And) else [having.this]
+    for condition in conditions:
+        if isinstance(condition, exp.GTE | exp.GT):
+            left, right = condition.this, condition.expression
+        elif isinstance(condition, exp.LTE | exp.LT):
+            left, right = condition.expression, condition.this
+        else:
+            continue
+        if not (isinstance(left, exp.Count) and isinstance(right, exp.Literal) and right.is_int):
+            continue
+        bound = int(right.name) + (1 if isinstance(condition, exp.GT | exp.LT) else 0)
+        if bound >= minimum:
+            return True
+    return False
+
+
+def _check_aggregate_only(tree: exp.Expression, policy: SqlPolicy) -> None:
+    sensitive_selects: list[exp.Select] = []
+    for scope in traverse_scope(tree):
+        for column in scope.columns:
+            names = _base_columns(column, scope) & policy.aggregate_only
+            if not names:
+                continue
+            label = sorted(names)[0].split(".", 2)[2]
+            if _in_aggregate(column):
+                select = column.find_ancestor(exp.Select)
+                if select is not None:
+                    sensitive_selects.append(select)
+            elif not _is_passthrough(column, scope):
+                raise SqlValidationError(
+                    Rule.AGGREGATE_ONLY,
+                    f"{label} may only be used inside aggregate functions (AVG, SUM, MIN, MAX, "
+                    "COUNT), not as a filter, group or output value",
+                )
+    for select in sensitive_selects:
+        if not _has_min_group(select, policy.min_group_size):
+            raise SqlValidationError(
+                Rule.MIN_GROUP_SIZE,
+                f"aggregates of sensitive data need HAVING COUNT(*) >= {policy.min_group_size} "
+                "in the same SELECT",
+            )
 
 
 def _enforce_top(tree: exp.Expression, max_rows: int) -> exp.Expression:
@@ -299,15 +473,18 @@ def _enforce_top(tree: exp.Expression, max_rows: int) -> exp.Expression:
         return tree.limit(max_rows)
     options = limit.args.get("limit_options")
     value = limit.expression
-    if (
-        options is not None and (options.args.get("percent") or options.args.get("with_ties"))
-    ) or not (isinstance(value, exp.Literal) and value.is_int):
+    special = options is not None and (options.args.get("percent") or options.args.get("with_ties"))
+    if special or not (isinstance(value, exp.Literal) and value.is_int):
         raise SqlValidationError(
             Rule.TOP_NOT_SUPPORTED, "use TOP (n) with a number (no PERCENT, WITH TIES or variables)"
         )
     if int(value.name) > max_rows:
         return tree.limit(max_rows)
     return tree
+
+
+def lower_names(names: Iterable[str]) -> frozenset[str]:
+    return frozenset(n.lower() for n in names)
 
 
 def _first_line(exc: Exception) -> str:

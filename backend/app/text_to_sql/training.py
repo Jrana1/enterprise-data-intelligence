@@ -112,11 +112,9 @@ def required_permission_for_sql(
     """The weakest permission level under which ``sql`` validates, and the tables it reads."""
     last_error: SqlValidationError | None = None
     for permission in permission_levels(catalog.department):
-        allowlist = catalog.visible_to(
-            principal_for(catalog.department, permission)
-        ).column_allowlist()
+        policy = catalog.visible_to(principal_for(catalog.department, permission)).sql_policy()
         try:
-            validated = validate_sql(sql, allowlist, max_rows=max_rows)
+            validated = validate_sql(sql, policy, max_rows=max_rows)
         except SqlValidationError as exc:
             last_error = exc
             continue

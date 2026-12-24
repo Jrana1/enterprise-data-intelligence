@@ -19,9 +19,9 @@ tables:
       VacationHours: {type: smallint, description: 'Available vacation hours.'}
       SickLeaveHours: {type: smallint, description: 'Available sick leave hours.'}
       CurrentFlag: {type: bit, description: '1 = currently employed.'}
-      BirthDate: {type: date, description: 'Date of birth.', permission: 'hr:sensitive:read'}
-      MaritalStatus: {type: nchar, description: 'M = married, S = single.', permission: 'hr:sensitive:read'}
-      Gender: {type: nchar, description: 'M = male, F = female.', permission: 'hr:sensitive:read'}
+      BirthDate: {type: date, description: 'Date of birth.', permission: 'hr:sensitive:read', aggregate_only: true}
+      MaritalStatus: {type: nchar, description: 'M = married, S = single.', permission: 'hr:sensitive:read', aggregate_only: true}
+      Gender: {type: nchar, description: 'M = male, F = female.', permission: 'hr:sensitive:read', aggregate_only: true}
       LoginID: {type: nvarchar, description: 'Network login.', permission: 'hr:sensitive:read'}
   HumanResources.Department:
     description: Departments (16), grouped into department groups.
@@ -50,7 +50,7 @@ tables:
     columns:
       BusinessEntityID: {type: int, description: 'Employee.'}
       RateChangeDate: {type: datetime, description: 'Date the rate took effect.'}
-      Rate: {type: money, description: 'Hourly pay rate in USD.'}
+      Rate: {type: money, description: 'Hourly pay rate in USD.', aggregate_only: true}
       PayFrequency: {type: tinyint, description: '1 = paid monthly, 2 = paid biweekly.'}
   HumanResources.vEmployeeDepartment:
     description: Current department of each employee with employee names (no contact data).
