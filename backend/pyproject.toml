@@ -35,6 +35,8 @@ dependencies = [
   # Async HTTP transport required by the azure.*.aio clients (Search, Document Intelligence).
   "aiohttp>=3.10",
   "pypdf>=6.0",
+  # Text-to-SQL: department catalogs (YAML) and SQL validation.
+  "pyyaml>=6.0",
 ]
 
 [project.optional-dependencies]
@@ -55,6 +57,7 @@ dev = [
   "ruff>=0.6",
   "mypy>=1.11",
   "pip-audit>=2.7",
+  "types-PyYAML>=6.0",
 ]
 
 [tool.hatch.build.targets.wheel]
