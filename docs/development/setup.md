@@ -96,6 +96,31 @@ and, for routing, a TypeSafe (Jev) key. See [agentic-rag.md](../architecture/age
 5. Start the backend (section 3). The log line `Assistant ready` confirms the configuration;
    `Assistant disabled: <reason>` names what is missing, and the endpoints answer 503.
 
+## 3c. Text-to-SQL (data questions in the assistant)
+
+Needs the assistant from 3b, AdventureWorks (2b or Azure SQL) and a SQL model. See
+[text-to-sql.md](../architecture/text-to-sql.md).
+
+1. In `backend/.env` set `EDI_SQL_MODEL__PROVIDER=mistral`, `EDI_SQL_MODEL__MODEL` and
+   `EDI_SQL_MODEL__API_KEY`, and `EDI_DATABASE__MSSQL_DSN`.
+2. Least privilege for generated SQL. Azure SQL: the DSN already uses `edi_reader`
+   (`database/migrations/001_create_edi_reader.sql`). Local SQL Server with Windows authentication
+   (you are `dbo`): create the impersonation user once and let the agents use it:
+   ```powershell
+   sqlcmd -S localhost -d AdventureWorks2022 -E -b -i database\migrations\002_local_edi_reader_without_login.sql
+   ```
+   and set `EDI_TEXT_TO_SQL__EXECUTE_AS_USER=edi_reader`. Without it the start-up check logs
+   `Text-to-SQL disabled: the database user for generated SQL can write ...` and the assistant
+   answers from documents only.
+3. Train the agent memory (index `edi-sql-memory`, admin key from 3b):
+   ```powershell
+   cd backend; .\.venv\Scripts\python.exe -m app.text_to_sql.memory_cli train
+   ```
+   Re-run it after editing `backend/app/text_to_sql/catalogs/*.yaml`.
+4. Restart the backend: `Assistant ready` now logs `text_to_sql: true`. Data questions show a
+   result table and chart; users with the `platform_admin` role (permission `sql:view`) also see
+   the SQL.
+
 ## 4. Frontend without Docker
 
 ```powershell

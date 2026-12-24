@@ -48,6 +48,8 @@ Mapping is done in code with thresholds (`EDI_ASSISTANT__DEPARTMENT_THRESHOLD`, 
 
 `EDI_RAG_MODEL__*` serves the department agents (relevance grading, query rewriting, grounded answers — all via `with_structured_output`); `EDI_ANSWER_MODEL__*` rewrites follow-up questions and combines multi-department answers. `.env.example` defaults both to `mistral-small-latest`; any Mistral model with function calling works.
 
+`EDI_SQL_MODEL__*` serves the Text-to-SQL agents through tool calling (`bind_tools`: `run_sql`, `describe_tables`, `search_examples`, `propose_chart`; see [text-to-sql.md](text-to-sql.md)). Verified with `mistral-large-4-0` (reasoning blocks are removed before messages are stored or sent back to the model).
+
 Verified on 2026-12-23 with `mistral-large-4-0` and `jev-1.14.0` (live run against real handbook chunks):
 
 - `mistral-large-4-0` is a reasoning model. Plain completions return content blocks (`thinking`, then `text`); structured output works normally. `visible_text()` (`app/agents/shared/llm.py`) keeps only `text` blocks for answers, stored messages and streamed tokens, so model reasoning never reaches users (tested).

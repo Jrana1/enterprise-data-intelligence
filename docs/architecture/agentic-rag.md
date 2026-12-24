@@ -2,8 +2,9 @@
 
 Status: implemented (backend, API and the frontend Assistant page `frontend/src/pages/Assistant`:
 streamed progress with a step list, token-by-token answers with a Stop button, citation chips with
-a source popover, clarification choices, error references). Text-to-SQL agents are not part of this
-step. Answers are rendered as GitHub-flavoured Markdown with `react-markdown` + `remark-gfm`:
+a source popover, clarification choices, error references). Data questions are answered by the
+Text-to-SQL agents dispatched by capability (SQL/ANALYTICS, HYBRID together with the document
+agent), see [text-to-sql.md](text-to-sql.md). Answers are rendered as GitHub-flavoured Markdown with `react-markdown` + `remark-gfm`:
 raw HTML is skipped, images are dropped and model-written links are shown as plain text; only
 `https://` source URLs from index metadata become links. Answers contain no sources list — the
 citation chips carry the sources. Decisions:
@@ -142,10 +143,10 @@ Responses are Server-Sent Events by default (`?stream=false` returns the final e
 
 | Event | Data |
 |---|---|
-| `progress` | `{"type": "routing" \| "authorized" \| "department_started" \| "retrieval" \| "query_rewritten" \| "department_finished", ...}` |
-| `token` | `{"text": "...", "citation_prefix": "H"?}` — streamed answer text; `citation_prefix` (single department) maps `[n]` to the final refs |
+| `progress` | `{"type": "routing" \| "authorized" \| "department_started" \| "retrieval" \| "query_rewritten" \| "sql_context" \| "sql_attempt" \| "department_finished", ...}`; `authorized.sources` lists `documents` and/or `database`; SQL events carry counts and status codes, never SQL |
+| `token` | `{"text": "...", "citation_prefix": "H"?}` — streamed answer text; `citation_prefix` (single department) maps `[n]` to the final refs. Streamed only for a single document agent or the synthesis of several agents |
 | `clarification` | `{"message", "options": [{"value", "label"}], "suggested": [...]}` |
-| `answer` | `{"status", "answer", "citations": [{"ref", "chunk_id", "document_id", "title", "section", "department", "source_url", "synthetic", "snippet"}], "departments", "notes", "router_source"}` |
+| `answer` | `{"status", "answer", "citations": [{"ref", "chunk_id", "document_id", "title", "section", "department", "source_url", "synthetic", "snippet"}], "data": [{"ref", "department", "columns", "rows", "row_count", "truncated", "tables", "chart", "sql"}], "departments", "notes", "router_source"}`; `data[].sql` is `null` without `sql:view` |
 | `error` | `{"code": "assistant_error", "message", "request_id"}` |
 
 `status`: `answered`, `partial`, `insufficient_evidence`, `clarification`, `refused`, `error`.
