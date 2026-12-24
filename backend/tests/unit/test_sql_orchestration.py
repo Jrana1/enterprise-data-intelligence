@@ -106,6 +106,25 @@ async def test_sql_is_shown_only_with_sql_view_permission() -> None:
     assert (await other.conversation(SALES_USER, "c2"))["last_answer"]["data"][0]["sql"] is None
 
 
+async def test_answers_from_sensitive_data_are_hidden_after_losing_the_permission() -> None:
+    pay = (
+        "SELECT AVG(p.Rate) AS avg_rate FROM HumanResources.EmployeePayHistory AS p "
+        "HAVING COUNT(*) >= 5"
+    )
+    script = [call("run_sql", {"sql": pay}), AIMessage(content="Average rate is 10.5.")]
+    service, *_ = make_sql_service(StubRouter({Department.HR}, Capability.SQL), script)
+    manager = Principal(subject="henry", roles=frozenset({"hr_manager"}))
+
+    events = await collect(service.ask(manager, "c1", "Average pay rate?"))
+
+    assert "required_permission" not in final_of(events)["data"][0]
+    assert (await service.conversation(manager, "c1"))["last_answer"] is not None
+    # Same user after a role change: the pay answer and its table are no longer shown.
+    demoted = await service.conversation(HR_USER, "c1")
+    assert demoted["last_answer"] is None
+    assert demoted["messages"][-1]["content"] != "Average rate is 10.5."
+
+
 async def test_hybrid_question_runs_both_agents_and_combines() -> None:
     service, retriever, _, combined_calls = make_sql_service(
         StubRouter({Department.SALES}, Capability.HYBRID)

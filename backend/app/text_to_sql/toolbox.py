@@ -6,6 +6,7 @@ read, whatever the model asks for. Generated SQL is validated (SQLGlot) and only
 the central read-only executor, optionally impersonating a least-privileged database user.
 """
 
+import asyncio
 import base64
 import datetime as dt
 import logging
@@ -20,7 +21,7 @@ from sqlalchemy import text
 
 from app.config import DatabaseSettings, TextToSqlSettings
 from app.database.executor import ImpersonatingSqlExecutor, QueryExecutionError
-from app.security.permissions import Department, Principal
+from app.security.permissions import Department, Permission, Principal
 from app.text_to_sql.catalog import DepartmentCatalog
 from app.text_to_sql.memory import MemoryContext, SqlMemoryStore
 from app.text_to_sql.training import (
@@ -29,6 +30,8 @@ from app.text_to_sql.training import (
     TrainingError,
     catalog_items,
     pending_item,
+    permission_levels,
+    required_permission_for_sql,
 )
 from app.text_to_sql.validator import SqlValidationError, validate_sql
 
@@ -49,6 +52,24 @@ SQLSTATE_HINTS: Mapping[str, str] = {
     "HY008": "the query was cancelled (timeout); simplify it",
     "37000": "syntax error",
 }
+
+
+# Database-level permissions a reader must not hold (direct grants or via roles).
+_RISKY_DATABASE_PERMISSIONS = (
+    "ALTER",
+    "CONTROL",
+    "CREATE",
+    "INSERT",
+    "UPDATE",
+    "DELETE",
+    "EXECUTE",
+    "TAKE OWNERSHIP",
+    "IMPERSONATE",
+    "BACKUP",
+    "ADMINISTER",
+    "KILL",
+    "UNMASK",
+)
 
 
 class SqlToolError(Exception):
@@ -74,10 +95,14 @@ class SqlRun:
     truncated: bool
     tables: tuple[str, ...]
     duration_ms: int
+    # Weakest permission under which the SQL validates; later readers of the result need it.
+    required_permission: Permission | None = None
 
 
-def to_json_value(value: Any) -> JsonValue:
-    if value is None or isinstance(value, bool | int | str):
+def to_json_value(value: Any, max_chars: int = 1000) -> JsonValue:
+    if isinstance(value, str):
+        return value if len(value) <= max_chars else value[:max_chars] + "…"
+    if value is None or isinstance(value, bool | int):
         return value
     if isinstance(value, float):
         return value if value == value else None  # NaN -> null
@@ -89,7 +114,7 @@ def to_json_value(value: Any) -> JsonValue:
         return str(value)
     if isinstance(value, bytes | bytearray):
         return f"<{len(value)} bytes>" if len(value) > 48 else base64.b64encode(value).decode()
-    return str(value)
+    return to_json_value(str(value), max_chars)
 
 
 class SqlToolbox:
@@ -139,11 +164,23 @@ class SqlToolbox:
             raise LeastPrivilegeError(
                 "the database user for generated SQL is not db_denydatawriter"
             )
+        granted = await self._executor.fetch_all(
+            text("SELECT permission_name FROM fn_my_permissions(NULL, 'DATABASE')"),
+            max_rows=500,
+            execute_as=self._settings.execute_as_user,
+        )
+        names = {str(r.get("permission_name", "")).upper() for r in granted.rows}
+        risky = sorted(n for n in names if n.startswith(_RISKY_DATABASE_PERMISSIONS))
+        if risky:
+            raise LeastPrivilegeError(
+                f"the database user for generated SQL holds database permissions {risky}; "
+                "grant only CONNECT and SELECT on the department schemas"
+            )
 
     async def run_sql(self, sql: str, department: Department, principal: Principal) -> SqlRun:
         catalog = self.catalog_for(department, principal)
         try:
-            validated = validate_sql(sql, catalog.column_allowlist(), max_rows=self._max_rows)
+            validated = validate_sql(sql, catalog.sql_policy(), max_rows=self._max_rows)
         except SqlValidationError as exc:
             raise SqlToolError(f"rejected:{exc.rule.value}", exc.detail) from exc
         started = time.perf_counter()
@@ -159,10 +196,16 @@ class SqlToolbox:
         except QueryExecutionError as exc:
             hint = SQLSTATE_HINTS.get(exc.sqlstate or "", "the database could not run the query")
             raise SqlToolError(f"database_error:{exc.sqlstate or 'unknown'}", hint) from exc
-        columns = list(result.columns) or (list(result.rows[0]) if result.rows else [])
-        rows = [[to_json_value(row.get(c)) for c in columns] for row in result.rows]
+        columns = list(result.columns)
+        limit = self._settings.max_cell_chars
+        rows = [[to_json_value(value, limit) for value in record] for record in result.records]
+        try:
+            required, _ = required_permission_for_sql(validated.sql, self._catalogs[department])
+        except TrainingError:  # validates only for the caller's combination: use the strictest
+            required = permission_levels(department)[-1]
         return SqlRun(
             sql=validated.sql,
+            required_permission=required,
             columns=columns,
             rows=rows,
             truncated=result.truncated,
@@ -217,9 +260,13 @@ class SqlToolbox:
     ) -> list[MemoryItem]:
         if self._memory is None:
             return []
-        return await self._memory.search_examples(
-            query, department, principal, top=self._settings.examples_k
-        )
+        try:
+            return await self._memory.search_examples(
+                query, department, principal, top=self._settings.examples_k
+            )
+        except Exception as exc:  # search outage: the agent continues without more examples
+            logger.warning("SQL memory search failed", extra={"error": type(exc).__name__})
+            raise SqlToolError("memory_unavailable", "no more examples available") from exc
 
     async def save_pending(
         self, question: str, sql: str, department: Department, user_key: str
@@ -229,7 +276,10 @@ class SqlToolbox:
             return False
         try:
             item = pending_item(question, sql, self._catalogs[department], user_key)
-            return await self._memory.save_pending(item)
+            async with asyncio.timeout(15):
+                return await self._memory.save_pending(
+                    item, daily_limit=self._settings.pending_per_user_per_day
+                )
         except (TrainingError, ValueError, OSError, TimeoutError) as exc:
             logger.warning("Pending SQL memory not saved", extra={"error": type(exc).__name__})
         except Exception as exc:  # search outage or missing write permission

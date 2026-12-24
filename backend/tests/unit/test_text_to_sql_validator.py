@@ -5,6 +5,7 @@ from app.text_to_sql.catalog import default_catalogs
 from app.text_to_sql.validator import (
     MAX_SQL_CHARS,
     Rule,
+    SqlPolicy,
     SqlValidationError,
     validate_sql,
 )
@@ -16,9 +17,9 @@ ROLES = {
 }
 
 
-def allowlist(department: Department, role: str | None = None) -> dict[str, frozenset[str]]:
+def allowlist(department: Department, role: str | None = None) -> SqlPolicy:
     principal = Principal(subject="t", roles=frozenset({role or ROLES[department]}))
-    return default_catalogs()[department].visible_to(principal).column_allowlist()
+    return default_catalogs()[department].visible_to(principal).sql_policy()
 
 
 SALES = allowlist(Department.SALES)
@@ -26,7 +27,7 @@ HR_ANALYST = allowlist(Department.HR, "hr_analyst")
 HR_MANAGER = allowlist(Department.HR, "hr_manager")
 
 
-def reject(sql: str, rule: Rule, allow: dict[str, frozenset[str]] = SALES) -> None:
+def reject(sql: str, rule: Rule, allow: SqlPolicy = SALES) -> None:
     with pytest.raises(SqlValidationError) as info:
         validate_sql(sql, allow, max_rows=100)
     assert info.value.rule is rule, info.value
@@ -100,8 +101,8 @@ def test_all_catalog_examples_are_valid(department: Department) -> None:
         (
             "SELECT TerritoryID FROM Sales.SalesOrderHeader h JOIN Sales.SalesTerritory t "
             "ON t.TerritoryID = h.TerritoryID",
-            Rule.COLUMN_NOT_ALLOWED,
-        ),  # ambiguous
+            Rule.COLUMN_NOT_QUALIFIED,
+        ),
         ("SELECT TOP (5) PERCENT s.Name FROM Sales.Store AS s", Rule.TOP_NOT_SUPPORTED),
         (
             "SELECT TOP (5) WITH TIES s.Name FROM Sales.Store AS s ORDER BY s.Name",
@@ -124,7 +125,7 @@ def test_forbidden_sql_is_rejected(sql: str, rule: Rule) -> None:
     "sql",
     [
         "SELECT e.JobTitle FROM HumanResources.Employee AS e WHERE e.Gender = 'F'",
-        "SELECT [Gender] FROM [HumanResources].[Employee]",
+        "SELECT e.[Gender] AS g FROM [HumanResources].[Employee] AS e",
         "SELECT e.JobTitle FROM HumanResources.Employee AS e ORDER BY e.BirthDate",
         "SELECT COUNT(*) AS n FROM HumanResources.Employee AS e GROUP BY e.MaritalStatus",
         "SELECT v.FirstName FROM HumanResources.vEmployeeDepartment AS v",
@@ -136,7 +137,7 @@ def test_sensitive_hr_columns_require_permission(sql: str) -> None:
 
 
 def test_pay_history_is_hidden_without_sensitive_permission() -> None:
-    sql = "SELECT AVG(p.Rate) AS r FROM HumanResources.EmployeePayHistory AS p"
+    sql = "SELECT AVG(p.Rate) AS r FROM HumanResources.EmployeePayHistory AS p HAVING COUNT(*) >= 5"
 
     reject(sql, Rule.TABLE_NOT_ALLOWED, HR_ANALYST)
     assert validate_sql(sql, HR_MANAGER, max_rows=10).tables == (
@@ -203,3 +204,143 @@ def test_overlong_sql_is_rejected() -> None:
         "SELECT s.Name FROM Sales.Store AS s WHERE " + "1 = 1 AND " * MAX_SQL_CHARS,  # noqa: S608
         Rule.TOO_LONG,
     )
+
+
+# --- regressions from the security review ---------------------------------------------------
+
+HR_ANALYST_EXPLOITS = [
+    # Unqualified hidden column in a subquery next to a decoy derived table of the same name.
+    "SELECT e0.BusinessEntityID AS id, (SELECT TOP 1 NationalIDNumber "
+    "FROM HumanResources.Employee AS e WHERE e.BusinessEntityID = e0.BusinessEntityID) AS nat "
+    "FROM HumanResources.Employee AS e0 JOIN (SELECT '' AS NationalIDNumber, 1 AS k) AS z "
+    "ON z.k = 1",
+    # The same with a qualified inner column.
+    "SELECT e0.BusinessEntityID AS id, (SELECT TOP 1 e.BirthDate FROM HumanResources.Employee "
+    "AS e WHERE e.BusinessEntityID = e0.BusinessEntityID) AS bd FROM HumanResources.Employee "
+    "AS e0 JOIN (SELECT 1 AS BirthDate, 1 AS k) AS z ON z.k = 1",
+    "SELECT v.BusinessEntityID AS id, (SELECT TOP 1 v2.FirstName FROM "
+    "HumanResources.vEmployeeDepartment AS v2 WHERE v2.BusinessEntityID = v.BusinessEntityID) "
+    "AS n FROM HumanResources.vEmployeeDepartment AS v JOIN (SELECT '' AS FirstName, 1 AS k) "
+    "AS z ON z.k = 1",
+]
+
+
+@pytest.mark.parametrize("sql", HR_ANALYST_EXPLOITS)
+def test_hidden_columns_resolve_like_sql_server(sql: str) -> None:
+    with pytest.raises(SqlValidationError) as info:
+        validate_sql(sql, HR_ANALYST, max_rows=10)
+    assert info.value.rule in {Rule.COLUMN_NOT_ALLOWED, Rule.COLUMN_NOT_QUALIFIED}
+
+
+@pytest.mark.parametrize(
+    ("sql", "rule"),
+    [
+        (
+            "SELECT h.SalesOrderID AS id, (SELECT TOP 1 h2.CreditCardID FROM "
+            "Sales.SalesOrderHeader AS h2 WHERE h2.SalesOrderID = h.SalesOrderID) AS cc "
+            "FROM Sales.SalesOrderHeader AS h JOIN (SELECT 0 AS CreditCardID, 1 AS k) AS z "
+            "ON z.k = 1",
+            Rule.COLUMN_NOT_ALLOWED,
+        ),
+        (
+            "SELECT s.Name AS n FROM Sales.Store AS s CROSS JOIN Sales.Store AS s2",
+            Rule.JOIN_NOT_ALLOWED,
+        ),
+        ("SELECT s.Name AS n FROM Sales.Store AS s, Sales.Store AS s2", Rule.JOIN_NOT_ALLOWED),
+        (
+            "SELECT s.Name AS n FROM Sales.Store AS s CROSS APPLY "
+            "(SELECT TOP 1 t.Name FROM Sales.SalesTerritory AS t) AS x",
+            Rule.JOIN_NOT_ALLOWED,
+        ),
+        ("SELECT s.Name AS n FROM Sales.Store AS s OPTION (MAXDOP 0)", Rule.FORBIDDEN_CONSTRUCT),
+        (
+            "SELECT TOP 1 (SELECT d.SalesOrderID, d.LineTotal FROM Sales.SalesOrderDetail AS d "
+            "FOR JSON PATH) AS j FROM Sales.Currency AS c",
+            Rule.FORBIDDEN_CONSTRUCT,
+        ),
+        (
+            "WITH a AS (SELECT COUNT(*) AS n FROM sysobjects), sysobjects AS "
+            "(SELECT s.Name AS z FROM Sales.Store AS s) SELECT a.n AS n FROM a",
+            Rule.TABLE_NOT_QUALIFIED,
+        ),
+        (
+            "SELECT p.Name, c.Name FROM Production.Product AS p JOIN Production.ProductSubcategory "
+            "AS c ON c.ProductSubcategoryID = p.ProductSubcategoryID",
+            Rule.OUTPUT_COLUMNS,
+        ),
+        ("SELECT COUNT(*) FROM Sales.Store AS s", Rule.OUTPUT_COLUMNS),
+        ("SELECT Name AS n FROM Sales.Store AS s", Rule.COLUMN_NOT_QUALIFIED),
+    ],
+)
+def test_review_findings_are_rejected(sql: str, rule: Rule) -> None:
+    reject(sql, rule)
+
+
+@pytest.mark.parametrize(
+    ("sql", "rule"),
+    [
+        (
+            "SELECT v.FirstName AS f, p.Rate AS r FROM HumanResources.vEmployeeDepartment AS v "
+            "JOIN HumanResources.EmployeePayHistory AS p "
+            "ON p.BusinessEntityID = v.BusinessEntityID",
+            Rule.AGGREGATE_ONLY,
+        ),
+        (
+            "SELECT v.Department AS d, e.Gender AS g, COUNT(*) AS n FROM "
+            "HumanResources.vEmployeeDepartment AS v JOIN HumanResources.Employee AS e "
+            "ON e.BusinessEntityID = v.BusinessEntityID GROUP BY v.Department, e.Gender "
+            "HAVING COUNT(*) >= 5",
+            Rule.AGGREGATE_ONLY,
+        ),
+        (
+            "SELECT COUNT(*) AS n FROM HumanResources.Employee AS e WHERE e.Gender = 'F' "
+            "HAVING COUNT(*) >= 5",
+            Rule.AGGREGATE_ONLY,
+        ),
+        (
+            "SELECT AVG(p.Rate) AS r FROM HumanResources.EmployeePayHistory AS p "
+            "WHERE p.BusinessEntityID = 5",
+            Rule.MIN_GROUP_SIZE,
+        ),
+        (
+            "SELECT AVG(p.Rate) AS r FROM HumanResources.EmployeePayHistory AS p "
+            "HAVING COUNT(*) >= 2",
+            Rule.MIN_GROUP_SIZE,
+        ),
+        (
+            "SELECT p.BusinessEntityID AS id, AVG(p.Rate) OVER (PARTITION BY p.BusinessEntityID) "
+            "AS r FROM HumanResources.EmployeePayHistory AS p",
+            Rule.AGGREGATE_ONLY,
+        ),
+        (
+            "WITH x AS (SELECT p.Rate AS r, p.BusinessEntityID AS id FROM "
+            "HumanResources.EmployeePayHistory AS p) SELECT x.id AS id, x.r AS r FROM x",
+            Rule.AGGREGATE_ONLY,
+        ),
+        (
+            "SELECT e.BusinessEntityID AS id FROM HumanResources.Employee AS e WHERE "
+            "e.BusinessEntityID IN (SELECT p.BusinessEntityID "
+            "FROM HumanResources.EmployeePayHistory AS p WHERE p.Rate > 50)",
+            Rule.AGGREGATE_ONLY,
+        ),
+    ],
+)
+def test_sensitive_hr_data_is_aggregate_only(sql: str, rule: Rule) -> None:
+    reject(sql, rule, HR_MANAGER)
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "WITH x AS (SELECT p.Rate AS r, p.BusinessEntityID AS id FROM "
+        "HumanResources.EmployeePayHistory AS p) SELECT AVG(x.r) AS avg_rate FROM x "
+        "HAVING COUNT(*) >= 5",
+        "SELECT d.GroupName AS g, "
+        "AVG(CASE WHEN e.Gender = 'F' THEN 1.0 ELSE 0 END) AS female_share "
+        "FROM HumanResources.EmployeeDepartmentHistory AS h JOIN HumanResources.Employee AS e "
+        "ON e.BusinessEntityID = h.BusinessEntityID JOIN HumanResources.Department AS d "
+        "ON d.DepartmentID = h.DepartmentID GROUP BY d.GroupName HAVING COUNT(*) > 4",
+    ],
+)
+def test_large_group_aggregates_of_sensitive_data_are_allowed(sql: str) -> None:
+    assert validate_sql(sql, HR_MANAGER, max_rows=10).tables

@@ -3,7 +3,7 @@ import pytest
 from app.rag.vector_store.azure_search import AccessFilterError
 from app.security.permissions import Department, Permission
 from app.text_to_sql.catalog import default_catalogs
-from app.text_to_sql.memory import memory_filter
+from app.text_to_sql.memory import build_memory_index, memory_filter
 from app.text_to_sql.training import (
     MemoryKind,
     MemoryStatus,
@@ -60,7 +60,7 @@ def test_base_level_ddl_never_mentions_sensitive_columns() -> None:
 
 def test_required_permission_is_the_weakest_level_that_validates() -> None:
     headcount = "SELECT COUNT(*) AS n FROM HumanResources.Employee AS e"
-    pay = "SELECT AVG(p.Rate) AS r FROM HumanResources.EmployeePayHistory AS p"
+    pay = "SELECT AVG(p.Rate) AS r FROM HumanResources.EmployeePayHistory AS p HAVING COUNT(*) >= 5"
 
     assert required_permission_for_sql(headcount, HR)[0] is Permission.HR_READ
     assert required_permission_for_sql(pay, HR) == (
@@ -95,3 +95,10 @@ def test_memory_filter_restricts_department_permission_and_status() -> None:
     )
     with pytest.raises(AccessFilterError):
         memory_filter(Department.HR, set(), MemoryStatus.APPROVED)
+
+
+def test_fields_used_in_memory_filters_are_filterable() -> None:
+    fields = {f.name: f for f in build_memory_index("edi-sql-memory", 8).fields}
+    # memory_filter, list_by_status and pending_count_since (daily pending limit).
+    for name in ("kind", "department", "required_permission", "status", "created_by", "created_at"):
+        assert fields[name].filterable, name

@@ -63,6 +63,8 @@ class QueryResult:
     rows: Sequence[Mapping[str, Any]]
     truncated: bool
     columns: tuple[str, ...] = ()
+    # Positional values in `columns` order (complete even with duplicate column names).
+    records: Sequence[tuple[Any, ...]] = ()
 
 
 class SqlExecutor(Protocol):
@@ -194,12 +196,21 @@ class ReadOnlySqlExecutor:
                     try:
                         result = connection.execute(statement, params)
                         columns = tuple(result.keys())
-                        rows = [dict(row) for row in result.mappings().fetchmany(limit + 1)]
+                        fetched = result.fetchmany(limit + 1)
+                        # Positional values keep every column, also when two share a name.
+                        records = [tuple(row) for row in fetched]
+                        rows = [dict(row._mapping) for row in fetched]
                     finally:
                         if execute_as is not None:
-                            connection.exec_driver_sql("REVERT")
+                            try:
+                                connection.exec_driver_sql("REVERT")
+                            except SQLAlchemyError:
+                                # Never return a still-impersonated connection to the pool.
+                                connection.invalidate()
+                                raise
                 finally:
-                    connection.rollback()
+                    if not connection.invalidated:
+                        connection.rollback()
         except SQLAlchemyError as exc:
             sqlstate = _sqlstate(exc)
             logger.error(
@@ -220,7 +231,9 @@ class ReadOnlySqlExecutor:
                 "duration_ms": _elapsed_ms(started),
             },
         )
-        return QueryResult(rows=rows[:limit], truncated=truncated, columns=columns)
+        return QueryResult(
+            rows=rows[:limit], truncated=truncated, columns=columns, records=records[:limit]
+        )
 
     def _cache_get(self, key: tuple[Any, ...]) -> QueryResult | None:
         if self._settings.result_cache_seconds <= 0:

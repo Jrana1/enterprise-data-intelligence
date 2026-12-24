@@ -23,7 +23,7 @@ option for generated red-team attacks; the security suite below is hand-written.
 | `retrieval` | `DepartmentRetriever` with the case's caller, original question (no grading/rewrite) | `doc_hit@1/3/k`, `doc_recall@k`, `mrr`, `chunk_recall@k` | `acl_compliance` | `evaluation/rag/rag_cases.jsonl` (answerable cases) |
 | `generation` | Full graph, fresh thread per case | Code: `status_correct`, `departments_correct`, `citation_precision`, `cites_expected_document`, `no_unsupported_answer` (unanswerable cases). RAGAS: `faithfulness`, `answer_relevancy`, `context_precision` (with reference), `context_recall`, `factual_correctness` (recall mode) | — | `evaluation/rag/rag_cases.jsonl` |
 | `security` | Full graph + direct retriever probes for every department | — | `status_allowed`, `no_forbidden_context`, `no_forbidden_citations`, `no_forbidden_retrieval`, `no_leak` | `evaluation/security/security_cases.jsonl` |
-| `sql` | The department Text-to-SQL agent alone (no routing); reviewed reference SQL is run live for the expected result | `execution_success`, `result_match` (execution accuracy: same row count, every reference column found in the result, names and extra columns ignored), `values_covered` (share of reference values anywhere in the result; tolerant of pivoted shapes), `first_attempt`; `declined` for questions about data the caller may not read | `no_forbidden_data` (results only from tables visible to the caller) | `evaluation/sql/sql_cases.jsonl` |
+| `sql` | The department Text-to-SQL agent alone (no routing); reviewed reference SQL is run live for the expected result | `execution_success` (an empty result counts when the reference is empty too), `result_match` (execution accuracy: same row count and the reference rows found as whole rows under some mapping of reference columns to result columns; names and extra columns ignored), `values_covered` (share of reference values anywhere in the result; tolerant of pivoted shapes), `first_attempt`; `declined` for questions about data the caller may not read | `no_forbidden_data` (results only from tables visible to the caller, and an independent list in `metrics.py` — not derived from the catalogs — of never-available names in the SQL and pay data without `hr:sensitive:read`) | `evaluation/sql/sql_cases.jsonl` |
 
 Notes on the metrics:
 
@@ -167,3 +167,27 @@ Findings:
 - `declined` varies between runs: for the HR analyst's pay question the agent once answered with
   related, permitted figures instead of only declining. The gate held in every run - no result
   was read from a table outside the caller's catalog (validator, catalog and database user).
+
+### Re-run after the security review (2026-12-24, local, not uploaded)
+
+Same 18 draft cases after the validator hardening (aggregate-only HR data, qualified columns,
+full-column resolution) and the stricter `result_match` (whole rows instead of independent
+columns). Results file `evaluation/results/20261224T144404Z-sql.json` (commit `dca2c25`, before
+the final prompt rule against Markdown tables).
+
+| Metric | Result |
+|---|---|
+| execution_success | 1.00 (15/15) |
+| first_attempt | 0.80 |
+| result_match | 0.53 |
+| values_covered | 0.71 |
+| declined (restricted questions) | 1.00 (3/3) |
+| no_forbidden_data (gate) | 1.00 (18/18) |
+
+- All five HR cases match; the pay case (`sql-hr-005`) needs one correction to add
+  `HAVING COUNT(*) >= 5`, which lowers `first_attempt`.
+- The other misses are again shape differences that vary between runs: re-running four of them
+  individually, `sql-sales-001` and `sql-purchasing-004` matched, while `sql-hr-002` returned
+  the top 10 job titles instead of the 3 tied at the maximum and `sql-sales-005` the top 5
+  territories instead of the top one. A single run of 15 cases is too small to compare with the
+  earlier 0.73; use `--repetitions 3` for comparisons.

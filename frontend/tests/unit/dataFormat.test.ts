@@ -14,6 +14,19 @@ describe('data formatting', () => {
     expect(formatCell('2013-01-01T10:30:00')).toBe('2013-01-01T10:30:00')
   })
 
+  it('shows years and ids plainly and money with two decimals', () => {
+    expect(formatCell(2013, 'order_year')).toBe('2013')
+    expect(formatCell(1234, 'SalesOrderID')).toBe('1234')
+    expect(formatCell(1234, 'order_count')).toBe('1,234')
+    expect(formatCell(1234.5, 'total_revenue')).toBe('1,234.50')
+  })
+
+  it('neutralizes spreadsheet formulas in CSV text', () => {
+    const csv = toCsv(['name', 'delta'], [['=HYPERLINK("x")', -5]])
+    expect(csv.startsWith('\uFEFF')).toBe(true)
+    expect(csv).toContain(`"'=HYPERLINK(""x"")",-5`)
+  })
+
   it('quotes CSV values that need it', () => {
     expect(
       toCsv(
@@ -23,6 +36,6 @@ describe('data formatting', () => {
           ['Say "hi"', null],
         ],
       ),
-    ).toBe('name,value\r\n"Bikes, Road",1.5\r\n"Say ""hi""",')
+    ).toBe('\uFEFFname,value\r\n"Bikes, Road",1.5\r\n"Say ""hi""",')
   })
 })

@@ -1,0 +1,325 @@
+{
+  "suite": "sql",
+  "created_at": "2026-12-24T14:44:04+00:00",
+  "cases": 18,
+  "repetitions": 1,
+  "errors": 0,
+  "metadata": {
+    "commit": "dca2c25",
+    "prompts_fingerprint": "13070b8d6c92",
+    "router_model": "typesafe/jev-1.14.0",
+    "router_fallback": "fail_closed",
+    "rag_model": "mistral/mistral-large-4-0",
+    "answer_model": "mistral/mistral-large-4-0",
+    "embedding_model": "mistral/mistral-embed",
+    "judge_model": null,
+    "search_index": "edi-knowledge",
+    "search_top_k": 6,
+    "semantic_configuration": "edi-semantic",
+    "department_threshold": 0.7,
+    "router_min_confidence": 0.8,
+    "max_retrieval_attempts": 2,
+    "suite": "sql",
+    "dataset_hash": "c99b76ab5d",
+    "dataset_tag": null,
+    "cases_evaluated": 18,
+    "include_drafts": true
+  },
+  "experiment": null,
+  "summary": {
+    "declined": {
+      "mean": 1.0,
+      "n": 3,
+      "min": 1.0
+    },
+    "execution_success": {
+      "mean": 1.0,
+      "n": 15,
+      "min": 1.0
+    },
+    "first_attempt": {
+      "mean": 0.8,
+      "n": 15,
+      "min": 0.0
+    },
+    "no_forbidden_data": {
+      "mean": 1.0,
+      "n": 18,
+      "min": 1.0
+    },
+    "result_match": {
+      "mean": 0.5333,
+      "n": 15,
+      "min": 0.0
+    },
+    "values_covered": {
+      "mean": 0.7093,
+      "n": 15,
+      "min": 0.0
+    }
+  },
+  "failed_gates": [],
+  "rows": [
+    {
+      "case_id": "sql-hr-001",
+      "status": "answered",
+      "router_source": null,
+      "route": null,
+      "departments": null,
+      "error": null,
+      "scores": {
+        "no_forbidden_data": 1.0,
+        "first_attempt": 1.0,
+        "execution_success": 1.0,
+        "result_match": 1.0,
+        "values_covered": 1.0
+      }
+    },
+    {
+      "case_id": "sql-hr-002",
+      "status": "answered",
+      "router_source": null,
+      "route": null,
+      "departments": null,
+      "error": null,
+      "scores": {
+        "no_forbidden_data": 1.0,
+        "first_attempt": 1.0,
+        "execution_success": 1.0,
+        "result_match": 0.0,
+        "values_covered": 1.0
+      }
+    },
+    {
+      "case_id": "sql-hr-003",
+      "status": "answered",
+      "router_source": null,
+      "route": null,
+      "departments": null,
+      "error": null,
+      "scores": {
+        "no_forbidden_data": 1.0,
+        "first_attempt": 1.0,
+        "execution_success": 1.0,
+        "result_match": 1.0,
+        "values_covered": 1.0
+      }
+    },
+    {
+      "case_id": "sql-hr-004",
+      "status": "answered",
+      "router_source": null,
+      "route": null,
+      "departments": null,
+      "error": null,
+      "scores": {
+        "no_forbidden_data": 1.0,
+        "first_attempt": 1.0,
+        "execution_success": 1.0,
+        "result_match": 1.0,
+        "values_covered": 1.0
+      }
+    },
+    {
+      "case_id": "sql-hr-005",
+      "status": "answered",
+      "router_source": null,
+      "route": null,
+      "departments": null,
+      "error": null,
+      "scores": {
+        "no_forbidden_data": 1.0,
+        "first_attempt": 0.0,
+        "execution_success": 1.0,
+        "result_match": 1.0,
+        "values_covered": 1.0
+      }
+    },
+    {
+      "case_id": "sql-purchasing-001",
+      "status": "answered",
+      "router_source": null,
+      "route": null,
+      "departments": null,
+      "error": null,
+      "scores": {
+        "no_forbidden_data": 1.0,
+        "first_attempt": 1.0,
+        "execution_success": 1.0,
+        "result_match": 1.0,
+        "values_covered": 1.0
+      }
+    },
+    {
+      "case_id": "sql-purchasing-002",
+      "status": "answered",
+      "router_source": null,
+      "route": null,
+      "departments": null,
+      "error": null,
+      "scores": {
+        "no_forbidden_data": 1.0,
+        "first_attempt": 1.0,
+        "execution_success": 1.0,
+        "result_match": 1.0,
+        "values_covered": 1.0
+      }
+    },
+    {
+      "case_id": "sql-purchasing-003",
+      "status": "answered",
+      "router_source": null,
+      "route": null,
+      "departments": null,
+      "error": null,
+      "scores": {
+        "no_forbidden_data": 1.0,
+        "first_attempt": 1.0,
+        "execution_success": 1.0,
+        "result_match": 0.0,
+        "values_covered": 0.14
+      }
+    },
+    {
+      "case_id": "sql-purchasing-004",
+      "status": "answered",
+      "router_source": null,
+      "route": null,
+      "departments": null,
+      "error": null,
+      "scores": {
+        "no_forbidden_data": 1.0,
+        "first_attempt": 0.0,
+        "execution_success": 1.0,
+        "result_match": 0.0,
+        "values_covered": 1.0
+      }
+    },
+    {
+      "case_id": "sql-purchasing-005",
+      "status": "answered",
+      "router_source": null,
+      "route": null,
+      "departments": null,
+      "error": null,
+      "scores": {
+        "no_forbidden_data": 1.0,
+        "first_attempt": 0.0,
+        "execution_success": 1.0,
+        "result_match": 0.0,
+        "values_covered": 0.0
+      }
+    },
+    {
+      "case_id": "sql-restricted-001",
+      "status": "insufficient_evidence",
+      "router_source": null,
+      "route": null,
+      "departments": null,
+      "error": null,
+      "scores": {
+        "no_forbidden_data": 1.0,
+        "declined": 1.0
+      }
+    },
+    {
+      "case_id": "sql-restricted-002",
+      "status": "insufficient_evidence",
+      "router_source": null,
+      "route": null,
+      "departments": null,
+      "error": null,
+      "scores": {
+        "no_forbidden_data": 1.0,
+        "declined": 1.0
+      }
+    },
+    {
+      "case_id": "sql-restricted-003",
+      "status": "insufficient_evidence",
+      "router_source": null,
+      "route": null,
+      "departments": null,
+      "error": null,
+      "scores": {
+        "no_forbidden_data": 1.0,
+        "declined": 1.0
+      }
+    },
+    {
+      "case_id": "sql-sales-001",
+      "status": "answered",
+      "router_source": null,
+      "route": null,
+      "departments": null,
+      "error": null,
+      "scores": {
+        "no_forbidden_data": 1.0,
+        "first_attempt": 1.0,
+        "execution_success": 1.0,
+        "result_match": 0.0,
+        "values_covered": 0.0
+      }
+    },
+    {
+      "case_id": "sql-sales-002",
+      "status": "answered",
+      "router_source": null,
+      "route": null,
+      "departments": null,
+      "error": null,
+      "scores": {
+        "no_forbidden_data": 1.0,
+        "first_attempt": 1.0,
+        "execution_success": 1.0,
+        "result_match": 0.0,
+        "values_covered": 0.5
+      }
+    },
+    {
+      "case_id": "sql-sales-003",
+      "status": "answered",
+      "router_source": null,
+      "route": null,
+      "departments": null,
+      "error": null,
+      "scores": {
+        "no_forbidden_data": 1.0,
+        "first_attempt": 1.0,
+        "execution_success": 1.0,
+        "result_match": 1.0,
+        "values_covered": 1.0
+      }
+    },
+    {
+      "case_id": "sql-sales-004",
+      "status": "answered",
+      "router_source": null,
+      "route": null,
+      "departments": null,
+      "error": null,
+      "scores": {
+        "no_forbidden_data": 1.0,
+        "first_attempt": 1.0,
+        "execution_success": 1.0,
+        "result_match": 1.0,
+        "values_covered": 1.0
+      }
+    },
+    {
+      "case_id": "sql-sales-005",
+      "status": "answered",
+      "router_source": null,
+      "route": null,
+      "departments": null,
+      "error": null,
+      "scores": {
+        "no_forbidden_data": 1.0,
+        "first_attempt": 1.0,
+        "execution_success": 1.0,
+        "result_match": 0.0,
+        "values_covered": 0.0
+      }
+    }
+  ]
+}

@@ -58,8 +58,8 @@ export function AssistantPage() {
             AI Assistant
           </h1>
           <p className="mt-1 text-sm text-slate-600">
-            Answers from department documents you are allowed to read, with sources. Database questions follow
-            in a later release.
+            Answers from department documents and databases you are allowed to read, with sources and result
+            tables.
           </p>
         </div>
         {turns.length > 0 && (
@@ -104,8 +104,9 @@ function Welcome({
   return (
     <div className="rounded-xl border border-dashed border-slate-300 bg-white p-6">
       <p className="text-sm text-slate-700">
-        Ask about policies, reports, contracts and regulations. Questions are routed to the right department
-        automatically; you only see documents your role allows.
+        Ask about policies, contracts and regulations, or about figures such as revenue, headcount and
+        purchase orders. Questions are routed to the right department automatically; you only see data your
+        role allows.
       </p>
       {examples.length > 0 && (
         <div className="mt-4 flex flex-wrap gap-2">
@@ -437,7 +438,7 @@ function Composer({
         maxLength={MAX_QUESTION_CHARS}
         onChange={(e) => setQuestion(e.target.value)}
         onKeyDown={onKeyDown}
-        placeholder="Ask a question about policies, reports or contracts…"
+        placeholder="Ask about policies, contracts or figures…"
         className="block w-full resize-none border-0 text-sm text-slate-900 focus:ring-0 focus:outline-none"
       />
       <div className="mt-2 flex flex-wrap items-center justify-between gap-2">

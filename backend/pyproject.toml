@@ -37,6 +37,8 @@ dependencies = [
   "pypdf>=6.0",
   # Text-to-SQL: department catalogs (YAML) and SQL validation.
   "pyyaml>=6.0",
+  # The SQL validator's security depends on this parser; re-run its tests when upgrading.
+  "sqlglot>=30.41,<31",
 ]
 
 [project.optional-dependencies]
