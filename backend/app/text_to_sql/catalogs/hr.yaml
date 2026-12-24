@@ -81,12 +81,12 @@ glossary:
 
 documentation:
   - >-
-    HR data ends in 2013 (latest hire 2013-05-30, latest department change 2013-11-14, latest pay
-    change 2013-07-14). Interpret relative periods against 2014-06-30, the reference date of the
+    HR data ends in 2013 (latest hire 2013-05-30, latest department change 2013-11-14).
+    Interpret relative periods against 2014-06-30, the reference date of the
     HR dashboard, and say which dates were used.
   - >-
-    Pay rates are hourly rates. Never report pay for groups of fewer than 5 employees; aggregate
-    to a larger group instead (HAVING COUNT(*) >= 5).
+    EmployeePayHistory.Rate is an hourly rate. Never report pay for groups of fewer than 5
+    employees; aggregate to a larger group instead (HAVING COUNT(*) >= 5).
   - National ID numbers, e-mail addresses, phone numbers, addresses and job candidates are never
     available.
 

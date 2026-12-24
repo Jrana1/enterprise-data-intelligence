@@ -120,7 +120,7 @@ def _counting_executor(monkeypatch, **settings):
     calls = []
     original = executor._run
 
-    def counting_run(statement, params, limit):
+    def counting_run(statement, params, limit, execute_as=None):
         calls.append(params)
         return original(statement, params, limit)
 
@@ -159,7 +159,7 @@ def test_concurrent_queries_are_capped(monkeypatch):
     )
     active, peak, lock = 0, 0, threading.Lock()
 
-    def slow_run(statement, params, limit):
+    def slow_run(statement, params, limit, execute_as=None):
         nonlocal active, peak
         with lock:
             active += 1

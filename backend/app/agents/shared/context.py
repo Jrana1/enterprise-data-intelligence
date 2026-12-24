@@ -14,6 +14,7 @@ from app.agents.routing.contracts import Router
 from app.config import AssistantSettings
 from app.rag.models import RetrievedChunk
 from app.security.permissions import Department, Principal
+from app.text_to_sql.toolbox import SqlToolbox
 
 
 class Retriever(Protocol):
@@ -23,12 +24,21 @@ class Retriever(Protocol):
 
 
 @dataclass(frozen=True)
+class SqlServices:
+    """Text-to-SQL agents: user-aware tools and the SQL model (None = SQL agents disabled)."""
+
+    toolbox: SqlToolbox
+    model: BaseChatModel
+
+
+@dataclass(frozen=True)
 class AgentServices:
     router: Router
     retriever: Retriever
     rag_model: BaseChatModel
     answer_model: BaseChatModel
     settings: AssistantSettings
+    sql: SqlServices | None = None
 
 
 @dataclass(frozen=True)

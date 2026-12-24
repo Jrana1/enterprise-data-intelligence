@@ -135,7 +135,8 @@ def build_department_agent(profile: DepartmentProfile) -> DepartmentAgentGraph:
                 [
                     SystemMessage(grade_system(profile)),
                     HumanMessage(
-                        f"{_task(state, profile)}\n\nDocuments:\n{format_documents(chunks)}"
+                        f"{department_task(state, profile)}\n\n"
+                        f"Documents:\n{format_documents(chunks)}"
                     ),
                 ]
             )
@@ -166,7 +167,7 @@ def build_department_agent(profile: DepartmentProfile) -> DepartmentAgentGraph:
         raw = await model.ainvoke(
             [
                 SystemMessage(rewrite_system(profile)),
-                HumanMessage(f"{_task(state, profile)}\nQueries already tried:\n{tried}"),
+                HumanMessage(f"{department_task(state, profile)}\nQueries already tried:\n{tried}"),
             ]
         )
         result = raw if isinstance(raw, RewrittenQuery) else RewrittenQuery.model_validate(raw)
@@ -203,7 +204,8 @@ def build_department_agent(profile: DepartmentProfile) -> DepartmentAgentGraph:
                 [
                     SystemMessage(answer_system(profile)),
                     HumanMessage(
-                        f"{_task(state, profile)}\n\nDocuments:\n{format_documents(relevant)}"
+                        f"{department_task(state, profile)}\n\n"
+                        f"Documents:\n{format_documents(relevant)}"
                     ),
                 ]
             )
@@ -271,7 +273,7 @@ def build_result(
     )
 
 
-def _task(state: DepartmentAgentState, profile: DepartmentProfile) -> str:
+def department_task(state: DepartmentAgentInput, profile: DepartmentProfile) -> str:
     """The question, scoped to this department when other departments answer the rest."""
     others = state.get("other_departments") or []
     if not others:
