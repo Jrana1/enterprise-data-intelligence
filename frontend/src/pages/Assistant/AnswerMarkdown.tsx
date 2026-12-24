@@ -3,8 +3,7 @@ import Markdown, { type Components } from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import type { Citation } from '../../types/assistant'
 import { CITE_HREF, linkCitations } from './citations'
-
-const DEPARTMENT_LABELS = { SALES: 'Sales', HR: 'Human Resources', PURCHASING: 'Purchasing' } as const
+import { DEPARTMENT_LABELS } from './labels'
 
 interface Props {
   text: string

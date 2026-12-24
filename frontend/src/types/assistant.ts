@@ -13,6 +13,30 @@ export interface Citation {
   snippet: string
 }
 
+/** Mirrors backend `app.agents.shared.schemas.ChartSpec`. */
+export interface ChartSpec {
+  type: 'bar' | 'line' | 'pie' | 'scatter'
+  x: string
+  y: string[]
+  title: string
+}
+
+export type CellValue = string | number | boolean | null
+
+/** Mirrors backend `app.agents.shared.schemas.SqlData`: database values behind an answer. */
+export interface SqlData {
+  ref: string
+  department: Department
+  columns: string[]
+  rows: CellValue[][]
+  row_count: number
+  truncated: boolean
+  tables: string[]
+  chart: ChartSpec | null
+  /** Only sent to users with the `sql:view` permission. */
+  sql: string | null
+}
+
 export type AnswerStatus =
   'answered' | 'partial' | 'insufficient_evidence' | 'clarification' | 'refused' | 'error'
 
@@ -21,6 +45,8 @@ export interface FinalAnswer {
   status: AnswerStatus
   answer: string
   citations: Citation[]
+  /** Result tables of database answers (absent in answers without database queries). */
+  data?: SqlData[]
   departments: Department[]
   notes: string[]
   router_source: string | null
@@ -42,11 +68,25 @@ export type ProgressEvent =
       department_confidence: number
       capability_confidence: number
     }
-  | { type: 'authorized'; departments: Department[]; denied: Department[] }
-  | { type: 'department_started'; department: Department }
+  | {
+      type: 'authorized'
+      departments: Department[]
+      denied: Department[]
+      sources?: ('documents' | 'database')[]
+    }
+  | { type: 'department_started'; department: Department; capability?: 'SQL' }
+  | { type: 'sql_context'; department: Department; examples: number; tables: number }
+  | {
+      type: 'sql_attempt'
+      department: Department
+      attempt: number
+      status: 'ok' | 'rejected' | 'error'
+      rows?: number
+      code?: string
+    }
   | { type: 'retrieval'; department: Department; attempt: number; results: number }
   | { type: 'query_rewritten'; department: Department }
-  | { type: 'department_finished'; department: Department; status: string }
+  | { type: 'department_finished'; department: Department; status: string; capability?: 'SQL' }
 
 export interface StreamErrorEvent {
   code: string
