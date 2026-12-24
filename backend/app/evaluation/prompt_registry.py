@@ -29,6 +29,7 @@ from app.agents.shared.prompts import (
     grade_system,
     rewrite_system,
 )
+from app.agents.shared.sql_prompts import SQL_RULES, tool_definitions
 from app.config import get_settings
 from app.evaluation.langsmith_sync import git_commit
 from app.observability.langsmith import build_tracing
@@ -52,6 +53,12 @@ def prompt_texts() -> dict[str, tuple[str, str]]:
             "Conversation:\n{{transcript}}\n\nLatest message: {{question}}",
         ),
         "edi-synthesize": (SYNTHESIZE_SYSTEM, "Specialist answers:\n{{sections}}"),
+        # Static part of the Text-to-SQL prompt and its tools; the catalog, notes and examples
+        # are added per caller at run time.
+        "edi-sql-agent": (
+            f"{SQL_RULES}\n\nTools:\n{json.dumps(tool_definitions(), indent=2)}",
+            "{{task}}",
+        ),
     }
     for profile in (SALES_PROFILE, HR_PROFILE, PURCHASING_PROFILE):
         name = profile.department.value.lower()

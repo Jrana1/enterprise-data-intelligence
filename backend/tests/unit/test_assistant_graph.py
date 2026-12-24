@@ -253,7 +253,7 @@ async def test_partially_authorized_request_searches_only_readable_department() 
 
     assert final["status"] == "answered"
     assert {call[1] for call in retriever.calls} == {Department.SALES}
-    assert any("Human Resources documents were not searched" in n for n in final["notes"])
+    assert any("Human Resources data and documents were not used" in n for n in final["notes"])
 
 
 async def test_multiple_departments_require_cross_department_permission() -> None:

@@ -69,7 +69,7 @@ def tool_definitions() -> list[dict[str, Any]]:
     ]
 
 
-_RULES = (
+SQL_RULES = (
     "SQL rules:\n"
     "1. One SELECT statement (CTEs allowed) in T-SQL: TOP (n) instead of LIMIT; "
     "DATEFROMPARTS, EOMONTH, DATEADD and YEAR for dates; brackets for reserved words "
@@ -112,7 +112,7 @@ def sql_system_prompt(
     return (
         f"You are the {profile.display_name} data analyst. You answer questions with data from "
         "the company's SQL Server database (Microsoft AdventureWorks sample data) by writing "
-        "T-SQL and running it with the run_sql tool.\n\n" + _RULES + f"Notes:\n{note_text}\n\n"
+        "T-SQL and running it with the run_sql tool.\n\n" + SQL_RULES + f"Notes:\n{note_text}\n\n"
         f"Tables:\n{ddl}\n\n"
         + (
             f"Further tables (columns via describe_tables): {', '.join(others)}\n\n"

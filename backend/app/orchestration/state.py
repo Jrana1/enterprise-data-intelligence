@@ -13,7 +13,7 @@ from langgraph.managed import RemainingSteps
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.agents.routing.contracts import RoutingDecision
-from app.agents.shared.schemas import Citation, DepartmentResult
+from app.agents.shared.schemas import Citation, DepartmentResult, SqlData
 from app.security.permissions import Department
 
 
@@ -40,6 +40,8 @@ class FinalAnswer(BaseModel):
     status: AnswerStatus
     answer: str
     citations: list[Citation] = Field(default_factory=list)
+    # Database results behind the answer (result tables, charts, SQL for sql:view holders).
+    data: list[SqlData] = Field(default_factory=list)
     departments: list[Department] = Field(default_factory=list)
     notes: list[str] = Field(default_factory=list)
     router_source: str | None = None

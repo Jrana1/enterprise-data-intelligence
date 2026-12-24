@@ -21,7 +21,7 @@ from app.orchestration.graph import (
     user_key,
 )
 from app.orchestration.state import AssistantInput, FinalAnswer
-from app.security.permissions import Department, Principal
+from app.security.permissions import Department, Permission, Principal
 
 logger = logging.getLogger(__name__)
 
@@ -122,7 +122,7 @@ class AssistantService:
         final = snapshot.values.get("final")
         last_answer = None
         if isinstance(final, FinalAnswer) and set(final.departments) <= principal.departments:
-            last_answer = final.model_dump(mode="json")
+            last_answer = answer_payload(final, principal)
         return {
             "conversation_id": conversation_id,
             "messages": messages,
@@ -156,7 +156,16 @@ class AssistantService:
             return
         final = snapshot.values.get("final")
         if isinstance(final, FinalAnswer):
-            yield {"event": "answer", "data": final.model_dump(mode="json")}
+            yield {"event": "answer", "data": answer_payload(final, principal)}
+
+
+def answer_payload(final: FinalAnswer, principal: Principal) -> dict[str, Any]:
+    """The answer as sent to the client; the SQL only for holders of `sql:view`."""
+    payload = final.model_dump(mode="json")
+    if not principal.has(Permission.SQL_VIEW):
+        for item in payload.get("data", []):
+            item["sql"] = None
+    return payload
 
 
 class _TokenFilter:
@@ -176,9 +185,11 @@ class _TokenFilter:
         if mode == "custom" and isinstance(data, dict):
             if data.get("type") == "authorized":
                 departments = data.get("departments") or []
-                self._single_department = (
-                    Department(departments[0]) if len(departments) == 1 else None
-                )
+                sources = data.get("sources") or ["documents"]
+                # Only a single document agent streams; with a database agent (or several
+                # agents) the combined answer is streamed by synthesis instead.
+                single = len(departments) == 1 and sources == ["documents"]
+                self._single_department = Department(departments[0]) if single else None
             return {"event": "progress", "data": data}
         if mode != "messages":
             return None

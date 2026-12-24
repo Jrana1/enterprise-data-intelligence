@@ -36,7 +36,9 @@ from langgraph.store.base import BaseStore
 from langgraph.types import Checkpointer, Command, Send, interrupt
 from pydantic import BaseModel, Field, ValidationError, field_validator
 
+from app.agents.hr.agent import PROFILE as HR_PROFILE
 from app.agents.hr.agent import build_agent as build_hr_agent
+from app.agents.purchasing.agent import PROFILE as PURCHASING_PROFILE
 from app.agents.purchasing.agent import build_agent as build_purchasing_agent
 from app.agents.routing.contracts import (
     Capability,
@@ -44,6 +46,7 @@ from app.agents.routing.contracts import (
     RoutingContext,
     RoutingDecision,
 )
+from app.agents.sales.agent import PROFILE as SALES_PROFILE
 from app.agents.sales.agent import build_agent as build_sales_agent
 from app.agents.shared.context import AgentContext
 from app.agents.shared.llm import visible_text
@@ -53,7 +56,14 @@ from app.agents.shared.prompts import (
     StandaloneQuestion,
 )
 from app.agents.shared.rag_agent import TRANSIENT_RETRY, DepartmentAgentGraph, failed_result
-from app.agents.shared.schemas import DEPARTMENT_NAMES, AgentStatus, Citation, DepartmentResult
+from app.agents.shared.schemas import (
+    DEPARTMENT_NAMES,
+    AgentStatus,
+    Citation,
+    DepartmentResult,
+    SqlData,
+)
+from app.agents.shared.sql_agent import SqlAgentGraph, build_sql_agent
 from app.observability.graph_tracing import traced_node
 from app.orchestration.state import (
     AnswerStatus,
@@ -77,6 +87,22 @@ AGENT_BUILDERS: dict[Department, Callable[[], DepartmentAgentGraph]] = {
     Department.HR: build_hr_agent,
     Department.PURCHASING: build_purchasing_agent,
 }
+SQL_AGENT_NODES: dict[Department, str] = {
+    Department.SALES: "sales_sql_agent",
+    Department.HR: "hr_sql_agent",
+    Department.PURCHASING: "purchasing_sql_agent",
+}
+SQL_AGENT_BUILDERS: dict[Department, Callable[[], SqlAgentGraph]] = {
+    Department.SALES: lambda: build_sql_agent(SALES_PROFILE),
+    Department.HR: lambda: build_sql_agent(HR_PROFILE),
+    Department.PURCHASING: lambda: build_sql_agent(PURCHASING_PROFILE),
+}
+# Capabilities answered from the database (HYBRID also searches documents).
+DATABASE_CAPABILITIES = frozenset({Capability.SQL, Capability.ANALYTICS, Capability.HYBRID})
+DATA_SOURCE_NOTE = (
+    "Figures are computed from the Microsoft AdventureWorks sample database (orders until "
+    "2014-06-30), not from live company systems."
+)
 FINAL_ANSWER_TAG = "final_answer"
 PREFERENCES_NAMESPACE = "preferences"
 DEPARTMENTS_KEY = "edi_departments"
@@ -216,28 +242,44 @@ async def authorize(state: AssistantState, runtime: Runtime[AgentContext]) -> Co
             },
         )
     ordered = sorted(authorized)
+    sources = agent_sources(
+        decision.capability, sql_enabled=runtime.context.services.sql is not None
+    )
     get_stream_writer()(
         {
             "type": "authorized",
             "departments": [d.value for d in ordered],
             "denied": [d.value for d in denied],
+            "sources": list(sources),
         }
     )
     question = state["standalone_question"]
+    nodes = {"documents": AGENT_NODES, "database": SQL_AGENT_NODES}
     return Command(
         goto=[
             Send(
-                AGENT_NODES[d],
+                nodes[source][d],
                 {
                     "department": d,
                     "question": question,
                     "other_departments": [o for o in ordered if o is not d],
+                    "sources": list(sources),
                 },
             )
             for d in ordered
+            for source in sources
         ],
         update={"authorized_departments": ordered, "denied_departments": denied},
     )
+
+
+def agent_sources(capability: Capability, *, sql_enabled: bool) -> tuple[str, ...]:
+    """Which agents answer: documents (RAG), database (Text-to-SQL) or both (HYBRID)."""
+    if not sql_enabled or capability not in DATABASE_CAPABILITIES:
+        return ("documents",)
+    if capability is Capability.HYBRID:
+        return ("documents", "database")
+    return ("database",)
 
 
 @traced_node("clarify")
@@ -273,7 +315,7 @@ async def clarify(state: AssistantState, runtime: Runtime[AgentContext]) -> Comm
                 else DepartmentRoute.MULTI_DEPARTMENT
             ),
             departments=chosen,
-            capability=Capability.RAG,
+            capability=_clarified_capability(state.get("routing")),
             department_confidence=1.0,
             capability_confidence=1.0,
             router_source="user_clarification",
@@ -289,6 +331,13 @@ async def clarify(state: AssistantState, runtime: Runtime[AgentContext]) -> Comm
     return Command(goto="refuse", update={"refusal_reason": RefusalReason.CLARIFICATION_UNRESOLVED})
 
 
+def _clarified_capability(decision: RoutingDecision | None) -> Capability:
+    """Keeps a database capability across the clarification; otherwise documents."""
+    if decision is not None and decision.capability in DATABASE_CAPABILITIES:
+        return decision.capability
+    return Capability.RAG
+
+
 @traced_node("refuse")
 async def refuse(state: AssistantState) -> dict[str, Any]:
     """Fixed responses; no model is involved."""
@@ -296,10 +345,10 @@ async def refuse(state: AssistantState) -> dict[str, Any]:
     denied = ", ".join(DEPARTMENT_NAMES[d] for d in state.get("denied_departments", []))
     status = AnswerStatus.REFUSED
     if reason is RefusalReason.DEPARTMENT_ACCESS:
-        text = f"You do not have access to {denied or 'the required'} documents."
+        text = f"You do not have access to {denied or 'the required'} data or documents."
     elif reason is RefusalReason.CROSS_DEPARTMENT:
         text = (
-            "This question needs documents from several departments, which requires "
+            "This question needs data or documents from several departments, which requires "
             "cross-department access. Ask about one department at a time."
         )
     elif reason is RefusalReason.NO_DEPARTMENT_ACCESS:
@@ -319,15 +368,17 @@ async def refuse(state: AssistantState) -> dict[str, Any]:
 
 @traced_node("synthesize")
 async def synthesize(state: AssistantState, runtime: Runtime[AgentContext]) -> dict[str, Any]:
-    results = sorted(state.get("department_results", []), key=lambda r: r.department)
+    results = sorted(state.get("department_results", []), key=lambda r: (r.department, r.source))
     routing = state.get("routing")
     answered = [r for r in results if r.status is AgentStatus.ANSWERED]
     # Partial answers flagged insufficient_evidence still cite what they do state; their
     # citations were validated against the retrieved chunks, so they are kept.
     citations = {c.ref: c for r in results for c in r.citations}
+    # Database results are evidence like citations: the figures come from executed queries.
+    data = [d for r in results if r.status is AgentStatus.ANSWERED for d in r.data]
 
-    cited = [r for r in results if r.citations]
-    if len(results) > 1 and cited:
+    with_evidence = [r for r in results if r.citations or r.data]
+    if len(results) > 1 and with_evidence:
         all_answered = len(answered) == len(results)
         status = AnswerStatus.ANSWERED if all_answered else AnswerStatus.PARTIAL
         text = await _combine(results, runtime)
@@ -341,23 +392,25 @@ async def synthesize(state: AssistantState, runtime: Runtime[AgentContext]) -> d
 
     text = _MARKER.sub(lambda m: m.group(0) if m.group(1) in citations else "", text).strip()
     used = [citations[ref] for ref in dict.fromkeys(_MARKER.findall(text)) if ref in citations]
-    if status in {AnswerStatus.ANSWERED, AnswerStatus.PARTIAL} and not used:
+    if status in {AnswerStatus.ANSWERED, AnswerStatus.PARTIAL} and not used and not data:
         status = AnswerStatus.INSUFFICIENT_EVIDENCE
+    departments = list(dict.fromkeys(r.department for r in results))
     final = FinalAnswer(
         status=status,
         answer=text,
         citations=used,
-        departments=[r.department for r in results],
-        notes=_notes(state, results, used, routing),
+        data=data,
+        departments=departments,
+        notes=_notes(state, results, used, routing, data, runtime),
         router_source=routing.router_source if routing else None,
     )
-    return {"final": final, "messages": [answer_message(text, [r.department for r in results])]}
+    return {"final": final, "messages": [answer_message(text, departments)]}
 
 
 async def _combine(results: list[DepartmentResult], runtime: Runtime[AgentContext]) -> str:
     sections = "\n\n".join(
-        f'<specialist department="{DEPARTMENT_NAMES[r.department]}" status="{r.status.value}">\n'
-        f"{r.answer}\n</specialist>"
+        f'<specialist department="{DEPARTMENT_NAMES[r.department]}" source="{r.source}" '
+        f'status="{r.status.value}">\n{r.answer}\n</specialist>'
         for r in results
     )
     model = runtime.context.services.answer_model.with_config(tags=[FINAL_ANSWER_TAG])
@@ -368,7 +421,9 @@ async def _combine(results: list[DepartmentResult], runtime: Runtime[AgentContex
         return _text(message)
     except Exception as exc:  # explicit, visible fallback: show the specialist answers as-is
         logger.warning("Answer synthesis failed", extra={"error": type(exc).__name__})
-        return "\n\n".join(f"### {DEPARTMENT_NAMES[r.department]}\n{r.answer}" for r in results)
+        return "\n\n".join(
+            f"### {DEPARTMENT_NAMES[r.department]} ({r.source})\n{r.answer}" for r in results
+        )
 
 
 def _notes(
@@ -376,31 +431,40 @@ def _notes(
     results: list[DepartmentResult],
     used: list[Citation],
     routing: RoutingDecision | None,
+    data: list[SqlData],
+    runtime: Runtime[AgentContext],
 ) -> list[str]:
     notes: list[str] = []
     denied = state.get("denied_departments", [])
     if denied:
         names = ", ".join(DEPARTMENT_NAMES[d] for d in denied)
-        notes.append(f"{names} documents were not searched because you do not have access.")
-    failed = [DEPARTMENT_NAMES[r.department] for r in results if r.status is AgentStatus.FAILED]
-    if failed:
-        notes.append(f"Document search failed for: {', '.join(failed)}.")
-    if routing is not None and routing.capability in {
-        Capability.SQL,
-        Capability.ANALYTICS,
-        Capability.HYBRID,
-    }:
+        notes.append(f"{names} data and documents were not used because you do not have access.")
+    for source, label in (("documents", "Document search"), ("database", "Database query")):
+        failed = [
+            DEPARTMENT_NAMES[r.department]
+            for r in results
+            if r.status is AgentStatus.FAILED and r.source == source
+        ]
+        if failed:
+            notes.append(f"{label} failed for: {', '.join(failed)}.")
+    if (
+        routing is not None
+        and routing.capability in DATABASE_CAPABILITIES
+        and runtime.context.services.sql is None
+    ):
         notes.append(
             "Live database figures are not available in the assistant yet; this answer is "
             "based on documents only."
         )
+    if data:
+        notes.append(DATA_SOURCE_NOTE)
     if any(c.synthetic for c in used):
         notes.append("Some sources are synthetic demonstration documents.")
     return notes
 
 
 def department_error_handler(
-    department: Department,
+    department: Department, *, database: bool = False
 ) -> Callable[..., Command[Literal["synthesize"]]]:
     """Turns a crashed department agent into a 'failed' result and still reaches synthesis.
 
@@ -411,14 +475,17 @@ def department_error_handler(
     def handler(state: Any, error: NodeError) -> Command[Literal["synthesize"]]:
         logger.error(
             "Department agent failed",
-            extra={"department": department.value, "error": type(error.error).__name__},
+            extra={
+                "department": department.value,
+                "database": database,
+                "error": type(error.error).__name__,
+            },
         )
-        return Command(
-            goto="synthesize",
-            update={"department_results": [failed_result(department, type(error.error).__name__)]},
-        )
+        result = failed_result(department, type(error.error).__name__, database=database)
+        return Command(goto="synthesize", update={"department_results": [result]})
 
-    handler.__name__ = f"{department.value.lower()}_error_handler"
+    kind = "sql_" if database else ""
+    handler.__name__ = f"{department.value.lower()}_{kind}error_handler"
     return handler
 
 
@@ -475,7 +542,9 @@ def build_graph(
     # No node timeout: the router enforces its own budgets so its fallback policy still applies.
     builder.add_node("route", route)
     builder.add_node(
-        "authorize", authorize, destinations=(*AGENT_NODES.values(), "clarify", "refuse")
+        "authorize",
+        authorize,
+        destinations=(*AGENT_NODES.values(), *SQL_AGENT_NODES.values(), "clarify", "refuse"),
     )
     builder.add_node("clarify", clarify, destinations=("authorize", "route", "refuse"))
     builder.add_node("refuse", refuse)
@@ -485,6 +554,14 @@ def build_graph(
             AGENT_BUILDERS[department](),
             error_handler=department_error_handler(department),
             metadata={"department": department.value},
+        )
+        builder.add_edge(node, "synthesize")
+    for department, node in SQL_AGENT_NODES.items():
+        builder.add_node(
+            node,
+            SQL_AGENT_BUILDERS[department](),
+            error_handler=department_error_handler(department, database=True),
+            metadata={"department": department.value, "capability": "SQL"},
         )
         builder.add_edge(node, "synthesize")
     builder.add_node("synthesize", synthesize, defer=True, timeout=120)
