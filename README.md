@@ -22,6 +22,7 @@ Without Docker and test commands: [docs/development/setup.md](docs/development/s
 - [Architecture overview](docs/architecture/overview.md)
 - [Security & data-access boundaries](docs/architecture/security.md)
 - [Model integration (Jev, Mistral, embeddings)](docs/architecture/model-integration.md)
+- [Agentic RAG](docs/architecture/agentic-rag.md) · [Text-to-SQL agents](docs/architecture/text-to-sql.md)
 - [ADRs](docs/architecture/adr/)
 - [Roadmap](docs/development/roadmap.md) · [Evaluation](docs/evaluation/README.md) · [Deployment](docs/deployment/README.md)
 

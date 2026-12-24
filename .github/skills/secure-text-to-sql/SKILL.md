@@ -6,7 +6,7 @@ description: Rules and recipe for Text-to-SQL on SQL Server/AdventureWorks - dep
 # Secure Text-to-SQL
 
 ## Pipeline
-1. **Schema retrieval**: load department metadata from `database/metadata/<dept>.yaml`
+1. **Schema retrieval**: load department metadata from `backend/app/text_to_sql/catalogs/<dept>.yaml` (shipped with the backend image; `DepartmentCatalog.visible_to(principal)`)
    (tables, columns, descriptions, joins, glossary terms, sensitivity). Only metadata the principal
    may see is put into the prompt.
 2. **Generation** (Mistral, structured output): `{sql, tables_used, assumptions, glossary_terms}`.
