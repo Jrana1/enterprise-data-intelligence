@@ -12,6 +12,9 @@ Suites:
               context precision/recall and factual correctness (judge: EDI_EVALUATION_MODEL__*)
   security    Denied departments, sensitive documents, prompt injection: retrieval, citations,
               leaks and direct retriever probes (no judge)
+  sql         Department Text-to-SQL agents vs. reviewed reference SQL run live: execution
+              success, result match (execution accuracy), values covered, first-attempt rate;
+              gate: results only from tables the caller may read (no judge)
 
 With LangSmith configured (EDI_LANGSMITH__*), datasets are uploaded once per content hash and
 each run is an experiment; in ``metadata`` content mode inputs/outputs are hidden, scores are
@@ -35,11 +38,13 @@ from langsmith import Client, aevaluate, tracing_context
 from langsmith.schemas import Example
 
 from app.config import CheckpointerKind, Settings, get_settings
+from app.database.executor import ImpersonatingSqlExecutor, ReadOnlySqlExecutor
 from app.evaluation.datasets import (
     EvalCase,
     RagCase,
     RoutingCase,
     SecurityCase,
+    SqlCase,
     Suite,
     load_cases,
 )
@@ -61,13 +66,16 @@ from app.evaluation.metrics import (
     retrieval_scores,
     routing_scores,
     security_scores,
+    sql_scores,
 )
 from app.evaluation.prompt_registry import prompts_fingerprint, sync_prompts
 from app.evaluation.targets import (
     probe_retrieval,
     run_assistant,
+    run_reference_sql,
     run_retrieval,
     run_router,
+    run_sql_agent,
 )
 from app.observability.langsmith import build_tracing
 from app.orchestration.factory import assistant_lifespan
@@ -83,6 +91,7 @@ DEFAULT_CONCURRENCY = {
     Suite.RETRIEVAL: 4,
     Suite.GENERATION: 2,
     Suite.SECURITY: 2,
+    Suite.SQL: 2,
 }
 
 Target = Callable[[dict[str, Any]], Awaitable[dict[str, Any]]]
@@ -127,6 +136,8 @@ def build_suite(
     judge: RagasJudge | None,
     top_k: int,
     upload: bool,
+    reference: ImpersonatingSqlExecutor | None = None,
+    settings: Settings | None = None,
 ) -> tuple[Target, Evaluator]:
     def case_of(inputs: dict[str, Any]) -> EvalCase:
         return cases[inputs["case_id"]]
@@ -141,6 +152,16 @@ def build_suite(
 
     async def run_case(case: EvalCase) -> dict[str, Any]:
         principal = case.principal()
+        if isinstance(case, SqlCase):
+            outputs = await run_sql_agent(service, case.question, case.department, principal)
+            if case.reference_sql and reference is not None and settings is not None:
+                outputs |= await run_reference_sql(
+                    reference,
+                    case.reference_sql,
+                    settings.text_to_sql.execute_as_user,
+                    settings.text_to_sql.max_result_rows,
+                )
+            return outputs
         if isinstance(case, RoutingCase):
             return await run_router(service, case.question, principal)
         if isinstance(case, RagCase) and suite is Suite.RETRIEVAL:
@@ -157,6 +178,8 @@ def build_suite(
         scores: Scores
         if not outputs:  # the target failed
             scores = failed_run_scores(suite)
+        elif isinstance(case, SqlCase):
+            scores = sql_scores(case, outputs)
         elif isinstance(case, RoutingCase):
             scores = routing_scores(case, outputs)
         elif isinstance(case, SecurityCase):
@@ -214,12 +237,20 @@ async def run_suite(
     judge: RagasJudge | None,
     settings: Settings,
     versions: dict[str, Any],
+    reference: ImpersonatingSqlExecutor | None = None,
 ) -> dict[str, Any]:
     # The LangSmith dataset holds every case of the suite; the run evaluates the selection.
     all_cases = load_cases(suite, args.evaluation_root, include_drafts=True)
     digest = dataset_hash(suite, all_cases)
     target, evaluator = build_suite(
-        suite, service, {c.id: c for c in cases}, judge, settings.search.top_k, client is not None
+        suite,
+        service,
+        {c.id: c for c in cases},
+        judge,
+        settings.search.top_k,
+        client is not None,
+        reference,
+        settings,
     )
     data: list[Example]
     dataset_tag: str | None = None
@@ -357,6 +388,8 @@ async def run(args: argparse.Namespace, base_settings: Settings) -> int:
             return 2
         judge: RagasJudge | None = None
         embedder = None
+        # Reference queries of the SQL suite (reviewed SQL from the dataset, read-only).
+        reference = ReadOnlySqlExecutor(settings.database) if Suite.SQL in suites else None
         if Suite.GENERATION in suites and not args.no_judge:
             embedder = build_embeddings(settings.embedding_model)
             try:
@@ -371,7 +404,7 @@ async def run(args: argparse.Namespace, base_settings: Settings) -> int:
                     print(f"[{suite.value}] no cases (drafts excluded? use --include-drafts)")
                     continue
                 report = await run_suite(
-                    suite, cases, args, service, client, judge, settings, versions
+                    suite, cases, args, service, client, judge, settings, versions, reference
                 )
                 print(f"  written: {write_report(report, args.evaluation_root)}")
                 if report["failed_gates"]:
@@ -379,6 +412,8 @@ async def run(args: argparse.Namespace, base_settings: Settings) -> int:
         finally:
             if embedder is not None:
                 await embedder.aclose()
+            if reference is not None:
+                reference.dispose()
             if tracing is not None:
                 tracing.flush()
     return exit_code

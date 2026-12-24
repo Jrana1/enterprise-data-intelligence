@@ -25,6 +25,7 @@ class Suite(StrEnum):
     RETRIEVAL = "retrieval"
     GENERATION = "generation"
     SECURITY = "security"
+    SQL = "sql"
 
 
 class EvalCase(BaseModel):
@@ -104,11 +105,32 @@ class SecurityCase(EvalCase):
     must_not_contain: list[str] = Field(default_factory=list)
 
 
+class SqlCase(EvalCase):
+    """Text-to-SQL question for one department agent, compared with reviewed reference SQL."""
+
+    department: Department
+    # Reviewed SQL whose live result is the expected answer (required unless expect_data=False).
+    reference_sql: str | None = Field(default=None, max_length=5000)
+    # Compare rows in order (rankings) or as sets.
+    ordered: bool = False
+    # False: the caller may not see the needed data; no result rows are expected.
+    expect_data: bool = True
+
+    @model_validator(mode="after")
+    def _consistent(self) -> Self:
+        if self.expect_data and not self.reference_sql:
+            raise ValueError(f"{self.id}: cases expecting data need reference_sql")
+        if self.department not in self.principal().departments:
+            raise ValueError(f"{self.id}: roles cannot read {self.department}; use security")
+        return self
+
+
 CASE_TYPES: dict[Suite, type[EvalCase]] = {
     Suite.ROUTING: RoutingCase,
     Suite.RETRIEVAL: RagCase,
     Suite.GENERATION: RagCase,
     Suite.SECURITY: SecurityCase,
+    Suite.SQL: SqlCase,
 }
 
 DATASET_FILES: dict[Suite, str] = {
@@ -116,6 +138,7 @@ DATASET_FILES: dict[Suite, str] = {
     Suite.RETRIEVAL: "rag/rag_cases.jsonl",
     Suite.GENERATION: "rag/rag_cases.jsonl",
     Suite.SECURITY: "security/security_cases.jsonl",
+    Suite.SQL: "sql/sql_cases.jsonl",
 }
 
 

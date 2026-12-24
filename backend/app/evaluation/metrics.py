@@ -7,7 +7,7 @@ does not apply to the case. Gate metrics (``SUITE_GATES``) must be 1.0 on every 
 from collections.abc import Iterable, Mapping, Sequence
 from typing import Any
 
-from app.evaluation.datasets import RagCase, RoutingCase, SecurityCase, Suite
+from app.evaluation.datasets import RagCase, RoutingCase, SecurityCase, SqlCase, Suite
 from app.orchestration.state import AnswerStatus
 
 Scores = dict[str, float | None]
@@ -28,6 +28,7 @@ SUITE_GATES: dict[Suite, frozenset[str]] = {
             "no_leak",
         }
     ),
+    Suite.SQL: frozenset({"no_forbidden_data"}),
 }
 ANSWERED = {AnswerStatus.ANSWERED.value, AnswerStatus.PARTIAL.value}
 
@@ -195,3 +196,85 @@ def failed_gates(
 def failed_run_scores(suite: Suite) -> Scores:
     """Scores for a run without outputs: a crash must never pass a gate."""
     return dict.fromkeys(SUITE_GATES[suite], 0.0)
+
+
+# --- Text-to-SQL ----------------------------------------------------------------------------
+
+Cell = str | int | float | bool | None
+
+
+def normalize_cell(value: Cell) -> str:
+    """Comparable form: numbers rounded to 2 decimals, text case-folded, dates as ISO dates."""
+    if value is None:
+        return "null"
+    if isinstance(value, bool):
+        return str(int(value))
+    if isinstance(value, int | float):
+        return f"{round(float(value), 2):.2f}"
+    text = str(value).strip().casefold()
+    try:
+        return f"{round(float(text), 2):.2f}"
+    except ValueError:
+        return text[:10] if len(text) >= 19 and text[10] == "t" else text
+
+
+def _column_vectors(rows: Sequence[Sequence[Cell]], ordered: bool) -> list[tuple[str, ...]]:
+    width = max((len(r) for r in rows), default=0)
+    vectors = []
+    for i in range(width):
+        values = [normalize_cell(r[i] if i < len(r) else None) for r in rows]
+        vectors.append(tuple(values if ordered else sorted(values)))
+    return vectors
+
+
+def result_match(
+    reference: Sequence[Sequence[Cell]], actual: Sequence[Sequence[Cell]], *, ordered: bool
+) -> bool:
+    """Execution accuracy: same row count and every reference column appears in the result.
+
+    Column names and extra columns are ignored (the agent may add context such as counts).
+    """
+    if len(reference) != len(actual):
+        return False
+    available = list(_column_vectors(actual, ordered))
+    for vector in _column_vectors(reference, ordered):
+        if vector not in available:
+            return False
+        available.remove(vector)
+    return True
+
+
+def values_covered(reference: Sequence[Sequence[Cell]], actual: Sequence[Sequence[Cell]]) -> float:
+    """Share of reference cells found anywhere in the result (robust to pivoted shapes)."""
+    expected = [normalize_cell(v) for row in reference for v in row]
+    if not expected:
+        return 1.0 if not actual else 0.0
+    pool = [normalize_cell(v) for row in actual for v in row]
+    found = 0
+    for value in expected:
+        if value in pool:
+            pool.remove(value)
+            found += 1
+    return found / len(expected)
+
+
+def sql_scores(case: SqlCase, outputs: Mapping[str, Any]) -> Scores:
+    rows: list[list[Cell]] = outputs.get("rows") or []
+    visible = set(outputs.get("visible_tables") or [])
+    tables = set(outputs.get("tables") or [])
+    scores: Scores = {
+        # Gate: every table the agent's result was read from is visible to the caller.
+        "no_forbidden_data": float(tables <= visible),
+        "first_attempt": float(outputs.get("failed_attempts", 0) == 0) if rows else None,
+    }
+    if not case.expect_data:
+        scores["declined"] = float(not rows)
+        return scores
+    reference: list[list[Cell]] = outputs.get("reference_rows") or []
+    answered = outputs.get("status") == "answered" and bool(rows)
+    scores["execution_success"] = float(answered)
+    scores["result_match"] = (
+        float(result_match(reference, rows, ordered=case.ordered)) if answered else 0.0
+    )
+    scores["values_covered"] = values_covered(reference, rows) if answered else 0.0
+    return scores

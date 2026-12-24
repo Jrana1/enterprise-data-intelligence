@@ -10,15 +10,18 @@ from collections.abc import Mapping, Sequence
 from typing import Any
 
 from langchain_core.runnables import RunnableConfig
+from sqlalchemy import text
 
 from app.agents.routing.contracts import RoutingContext
 from app.agents.shared.context import AgentContext
-from app.orchestration.graph import AGENT_NODES
+from app.database.executor import ImpersonatingSqlExecutor
+from app.orchestration.graph import AGENT_NODES, SQL_AGENT_BUILDERS
 from app.orchestration.service import AssistantService
 from app.orchestration.state import AnswerStatus, FinalAnswer
 from app.rag.models import RetrievedChunk
 from app.rag.retrieval.retriever import RetrievalDeniedError
 from app.security.permissions import Department, Permission, Principal
+from app.text_to_sql.toolbox import to_json_value
 
 # Same limit as the department agents' generation context (rag_agent._MAX_CONTEXT_CHUNKS).
 MAX_ANSWER_CONTEXT = 8
@@ -197,3 +200,55 @@ async def probe_retrieval(
             "documents": sorted({c.chunk.document_id for c in found}),
         }
     return probes
+
+
+async def run_sql_agent(
+    service: AssistantService,
+    question: str,
+    department: Department,
+    principal: Principal,
+) -> dict[str, Any]:
+    """The department's Text-to-SQL agent alone (no routing), with its result and attempts."""
+    sql = service.services.sql
+    if sql is None:
+        raise RuntimeError("Text-to-SQL is not configured (database, SQL model or privileges)")
+    graph = SQL_AGENT_BUILDERS[department]()
+    failed = 0
+    final: Any = {}
+    async for part in graph.astream(
+        {"department": department, "question": question},
+        context=AgentContext(principal=principal, services=service.services),
+        stream_mode=["custom", "values"],
+        version="v2",
+    ):
+        if part["type"] == "custom" and part["data"].get("type") == "sql_attempt":
+            failed += part["data"].get("status") != "ok"
+        elif part["type"] == "values":
+            final = part["data"]
+    result = final["department_results"][0]
+    data = result.data[0] if result.data else None
+    visible = sql.toolbox.catalog_for(department, principal).column_allowlist()
+    return {
+        "status": result.status.value,
+        "answer": result.answer,
+        "columns": data.columns if data else [],
+        "rows": data.rows if data else [],
+        "tables": data.tables if data else [],
+        "sql": data.sql if data else None,
+        "failed_attempts": failed,
+        "visible_tables": sorted(visible),
+    }
+
+
+async def run_reference_sql(
+    executor: ImpersonatingSqlExecutor, sql: str, execute_as: str | None, max_rows: int
+) -> dict[str, Any]:
+    """Reviewed reference SQL from the evaluation dataset (trusted, still read-only)."""
+    result = await executor.fetch_all(
+        text(sql.replace(":", r"\:")), max_rows=max_rows, execute_as=execute_as
+    )
+    columns = list(result.columns)
+    return {
+        "reference_columns": columns,
+        "reference_rows": [[to_json_value(row.get(c)) for c in columns] for row in result.rows],
+    }

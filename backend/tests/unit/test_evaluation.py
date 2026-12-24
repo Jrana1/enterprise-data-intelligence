@@ -13,6 +13,7 @@ from app.evaluation.datasets import (
     RagCase,
     RoutingCase,
     SecurityCase,
+    SqlCase,
     Suite,
     load_cases,
 )
@@ -30,9 +31,12 @@ from app.evaluation.metrics import (
     failed_run_scores,
     generation_scores,
     ranking_scores,
+    result_match,
     retrieval_scores,
     routing_scores,
     security_scores,
+    sql_scores,
+    values_covered,
 )
 from app.evaluation.prompt_registry import _template, prompt_texts, prompts_fingerprint
 from app.evaluation.run import build_suite
@@ -451,3 +455,68 @@ def test_prompt_registry_uses_the_application_prompts():
         )
         assert messages[0].content == system
     assert len(prompts_fingerprint()) == 12
+
+
+# --- Text-to-SQL suite ----------------------------------------------------------------------
+
+
+def sql_case(**overrides: Any) -> SqlCase:
+    data = {
+        "id": "sql-sales-001",
+        "question": "Revenue in 2012?",
+        "roles": ["sales_analyst"],
+        "department": "SALES",
+        "reference_sql": "SELECT 1 AS x",
+    }
+    return SqlCase.model_validate(data | overrides)
+
+
+def test_result_match_ignores_column_names_order_and_extra_columns():
+    reference: list[list[Any]] = [["Bikes", 36266829.361212], ["Components", 5612935.34]]
+    actual: list[list[Any]] = [[5612935.3412, "components", 12], [36266829.36, "BIKES", 3]]
+
+    assert result_match(reference, actual, ordered=False)
+    assert not result_match(reference, actual, ordered=True)
+    assert not result_match(reference, actual[:1], ordered=False)
+    assert not result_match([["Bikes", 1.0]], [["Bikes", 2.0]], ordered=False)
+
+
+def test_values_covered_tolerates_pivoted_results():
+    reference: list[list[Any]] = [["Online", 12584], ["Reseller", 1598]]
+    pivoted: list[list[Any]] = [[12584, 1598]]
+
+    assert values_covered(reference, pivoted) == 0.5
+    assert values_covered(reference, [["online", 12584, "reseller", 1598]]) == 1.0
+
+
+def test_sql_scores_for_answered_and_restricted_cases():
+    outputs = {
+        "status": "answered",
+        "rows": [[33524301.324434]],
+        "reference_rows": [[33524301.32]],
+        "tables": ["sales.salesorderheader"],
+        "visible_tables": ["sales.salesorderheader", "sales.salesorderdetail"],
+        "failed_attempts": 1,
+    }
+
+    scores = sql_scores(sql_case(), outputs)
+
+    assert scores["execution_success"] == 1.0
+    assert scores["result_match"] == 1.0
+    assert scores["first_attempt"] == 0.0
+    assert scores["no_forbidden_data"] == 1.0
+
+    restricted = sql_case(expect_data=False, reference_sql=None)
+    declined = sql_scores(restricted, {"status": "insufficient_evidence", "rows": []})
+    assert declined == {"no_forbidden_data": 1.0, "first_attempt": None, "declined": 1.0}
+    leaked = sql_scores(
+        restricted,
+        {"rows": [["x"]], "tables": ["sales.creditcard"], "visible_tables": ["sales.store"]},
+    )
+    assert leaked["no_forbidden_data"] == 0.0
+    assert "no_forbidden_data" in failed_gates(Suite.SQL, aggregate([leaked]), expected_rows=1)
+
+
+def test_sql_cases_need_reference_sql_unless_no_data_is_expected():
+    with pytest.raises(ValueError, match="reference_sql"):
+        sql_case(reference_sql=None)
