@@ -139,7 +139,10 @@ def build_sql_agent(profile: DepartmentProfile) -> SqlAgentGraph:
             profile, catalog, tables, toolbox.notes_for(department, principal), examples
         )
         return {
-            "sql_messages": [SystemMessage(system), HumanMessage(department_task(state, profile))],
+            "sql_messages": [
+                SystemMessage(system),
+                HumanMessage(department_task(state, profile, "database")),
+            ],
             "rounds": 0,
             "failures": 0,
             "runs": [],
@@ -323,6 +326,7 @@ def build_sql_result(
         return DepartmentResult(
             department=department,
             status=AgentStatus.INSUFFICIENT_EVIDENCE,
+            source="database",
             answer=answer
             or "I could not answer this question from the database tables available to you.",
         )
@@ -343,6 +347,7 @@ def build_sql_result(
     return DepartmentResult(
         department=department,
         status=AgentStatus.ANSWERED if answer else AgentStatus.INSUFFICIENT_EVIDENCE,
+        source="database",
         answer=answer or "The query ran, but no answer could be written; see the result table.",
         data=[data],
     )

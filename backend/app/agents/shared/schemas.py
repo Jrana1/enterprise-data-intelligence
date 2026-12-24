@@ -77,6 +77,8 @@ class DepartmentResult(BaseModel):
 
     department: Department
     status: AgentStatus
+    # documents = RAG agent (citations), database = Text-to-SQL agent (data).
+    source: Literal["documents", "database"] = "documents"
     answer: str = ""
     citations: list[Citation] = Field(default_factory=list)
     data: list[SqlData] = Field(default_factory=list)

@@ -17,16 +17,28 @@ from app.agents.routing.jev import (
     LlmRouter,
     RouterUnavailableError,
 )
-from app.agents.shared.context import AgentServices
+from app.agents.shared.context import AgentServices, SqlServices
 from app.agents.shared.llm import ModelNotConfiguredError, build_chat_model, model_label
 from app.config import CheckpointerKind, RouterFallback, Settings
+from app.database.executor import (
+    DataSourceUnavailableError,
+    QueryExecutionError,
+    ReadOnlySqlExecutor,
+)
 from app.observability.langsmith import build_tracing
 from app.orchestration.checkpointing import BoundedInMemorySaver, postgres_persistence
 from app.orchestration.graph import build_graph
 from app.orchestration.service import AssistantService
-from app.rag.embeddings.factory import EmbeddingConfigurationError, build_embeddings
+from app.rag.embeddings.factory import (
+    DimensionCheckedEmbeddings,
+    EmbeddingConfigurationError,
+    build_embeddings,
+)
 from app.rag.retrieval.retriever import DepartmentRetriever
 from app.rag.vector_store.azure_search import AzureSearchStore, SearchStoreError
+from app.text_to_sql.catalog import default_catalogs
+from app.text_to_sql.memory import SqlMemoryStore
+from app.text_to_sql.toolbox import LeastPrivilegeError, SqlToolbox
 
 logger = logging.getLogger(__name__)
 
@@ -89,6 +101,7 @@ async def assistant_lifespan(settings: Settings) -> AsyncIterator[AssistantServi
             rag_model=rag_model,
             answer_model=answer_model,
             settings=settings.assistant,
+            sql=await build_sql_services(settings, embedder, stack),
         )
         graph = build_graph(checkpointer=checkpointer, store=store)
         tracing = build_tracing(settings.langsmith)
@@ -100,9 +113,48 @@ async def assistant_lifespan(settings: Settings) -> AsyncIterator[AssistantServi
                 "checkpointer": settings.assistant.checkpointer.value,
                 "router_primary": "jev" if primary else "none",
                 "router_fallback": settings.router_model.fallback.value,
+                "text_to_sql": services.sql is not None,
             },
         )
         yield AssistantService(graph, services, tracing)
+
+
+async def build_sql_services(
+    settings: Settings, embedder: DimensionCheckedEmbeddings, stack: AsyncExitStack
+) -> SqlServices | None:
+    """Text-to-SQL agents, or None (with a logged reason): the assistant then uses documents.
+
+    Fails closed: if the database identity for generated SQL could write or change the schema,
+    the SQL agents stay disabled.
+    """
+    if settings.database.mssql_dsn is None:
+        logger.warning("Text-to-SQL disabled: EDI_DATABASE__MSSQL_DSN is not set")
+        return None
+    try:
+        model = build_chat_model(settings.sql_model, "sql")
+    except ModelNotConfiguredError as exc:
+        logger.warning("Text-to-SQL disabled: %s", exc)
+        return None
+    executor = ReadOnlySqlExecutor(settings.database)
+    stack.callback(executor.dispose)
+    memory: SqlMemoryStore | None = None
+    try:
+        memory = SqlMemoryStore(settings.search, settings.text_to_sql, embedder)
+        stack.push_async_callback(memory.close)
+    except SearchStoreError as exc:
+        logger.warning("SQL agent memory disabled: %s", exc)
+    toolbox = SqlToolbox(
+        default_catalogs(), executor, memory, settings.text_to_sql, settings.database
+    )
+    try:
+        await toolbox.verify_least_privilege()
+    except LeastPrivilegeError as exc:
+        logger.error("Text-to-SQL disabled: %s", exc)
+        return None
+    except (DataSourceUnavailableError, QueryExecutionError) as exc:
+        logger.warning("Text-to-SQL disabled: database unavailable (%s)", type(exc).__name__)
+        return None
+    return SqlServices(toolbox=toolbox, model=model)
 
 
 def build_router(settings: Settings, primary: Router | None, answer_model: BaseChatModel) -> Router:

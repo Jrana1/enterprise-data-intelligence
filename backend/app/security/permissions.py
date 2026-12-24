@@ -24,6 +24,8 @@ class Permission(StrEnum):
     CROSS_DEPARTMENT = "analytics:cross_department"
     KNOWLEDGE_MANAGE = "knowledge:manage"
     MONITORING_READ = "monitoring:read"
+    # See the SQL behind database answers (Vanna's admin-only SQL view). Grants no data access.
+    SQL_VIEW = "sql:view"
 
 
 DEPARTMENT_READ_PERMISSION: Mapping[Department, Permission] = {
@@ -46,7 +48,7 @@ ROLE_PERMISSIONS: Mapping[str, frozenset[Permission]] = {
         }
     ),
     "knowledge_admin": frozenset({Permission.KNOWLEDGE_MANAGE}),
-    "platform_admin": frozenset({Permission.MONITORING_READ}),
+    "platform_admin": frozenset({Permission.MONITORING_READ, Permission.SQL_VIEW}),
 }
 
 

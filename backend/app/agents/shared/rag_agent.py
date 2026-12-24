@@ -62,6 +62,8 @@ class DepartmentAgentInput(TypedDict):
     question: str
     # Other departments answering the same question in parallel (multi-department questions).
     other_departments: NotRequired[list[Department]]
+    # Agents answering for this department: ["documents"], ["database"] or both (HYBRID).
+    sources: NotRequired[list[str]]
 
 
 class DepartmentAgentOutput(TypedDict):
@@ -273,18 +275,28 @@ def build_result(
     )
 
 
-def department_task(state: DepartmentAgentInput, profile: DepartmentProfile) -> str:
-    """The question, scoped to this department when other departments answer the rest."""
+def department_task(
+    state: DepartmentAgentInput, profile: DepartmentProfile, source: str = "documents"
+) -> str:
+    """The question, scoped to this department (and this source) when others answer the rest."""
+    lines = [f"Question: {state['question']}"]
     others = state.get("other_departments") or []
-    if not others:
-        return f"Question: {state['question']}"
-    names = ", ".join(DEPARTMENT_NAMES[d] for d in others)
-    return (
-        f"Question: {state['question']}\n"
-        f"Scope: this question also involves {names}, whose specialists answer their part "
-        f"separately. Address only the {profile.display_name} part; do not treat the other "
-        "parts as missing evidence."
-    )
+    if others:
+        names = ", ".join(DEPARTMENT_NAMES[d] for d in others)
+        lines.append(
+            f"Scope: this question also involves {names}, whose specialists answer their part "
+            f"separately. Address only the {profile.display_name} part; do not treat the other "
+            "parts as missing evidence."
+        )
+    if len(state.get("sources") or []) > 1:
+        lines.append(
+            "Scope: a database analyst computes the figures for this question; answer only "
+            "what the documents say (policies, definitions, rules)."
+            if source == "documents"
+            else "Scope: a document specialist covers policies, definitions and rules; compute "
+            "only the figures from the database."
+        )
+    return "\n".join(lines)
 
 
 def clamp_query(query: str, limit: int = MAX_QUERY_CHARS) -> str:
@@ -295,11 +307,15 @@ def clamp_query(query: str, limit: int = MAX_QUERY_CHARS) -> str:
     return query[:limit].rsplit(" ", 1)[0] or query[:limit]
 
 
-def failed_result(department: Department, error_code: str) -> DepartmentResult:
+def failed_result(
+    department: Department, error_code: str, *, database: bool = False
+) -> DepartmentResult:
+    source = "database query" if database else "document search"
     return DepartmentResult(
         department=department,
         status=AgentStatus.FAILED,
-        answer=f"The {DEPARTMENT_NAMES[department]} document search is temporarily unavailable.",
+        source="database" if database else "documents",
+        answer=f"The {DEPARTMENT_NAMES[department]} {source} is temporarily unavailable.",
         error_code=error_code,
     )
 

@@ -436,7 +436,7 @@ def test_review_status_change_is_an_update():
 def test_prompt_registry_uses_the_application_prompts():
     prompts = prompt_texts()
 
-    assert len(prompts) == 13
+    assert len(prompts) == 14
     assert prompts["edi-hr-answer"][0] == answer_system(HR_PROFILE)
     for system, human in prompts.values():
         # Mustache templates: JSON braces in the Jev question set need no escaping.
