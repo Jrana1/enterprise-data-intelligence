@@ -17,9 +17,9 @@ from app.agents.shared.prompts import DepartmentProfile
 from app.agents.shared.sql_agent import build_sql_agent
 from app.config import AssistantSettings, DatabaseSettings, TextToSqlSettings
 from app.database.executor import QueryExecutionError, QueryResult
-from app.security.permissions import Department, Principal
+from app.security.permissions import Department, Permission, Principal
 from app.text_to_sql.catalog import default_catalogs
-from app.text_to_sql.toolbox import LeastPrivilegeError, SqlToolbox, to_json_value
+from app.text_to_sql.toolbox import LeastPrivilegeError, SqlToolbox, SqlToolError, to_json_value
 
 SALES_SQL = (
     "SELECT t.Name AS territory, SUM(h.SubTotal) AS revenue FROM Sales.SalesOrderHeader AS h "
@@ -66,6 +66,7 @@ class FakeExecutor:
             "is_ddl_admin": 0,
             "denies_writes": 1,
         }
+        self.database_permissions = ["CONNECT"]
 
     async def fetch_all(
         self,
@@ -77,6 +78,9 @@ class FakeExecutor:
     ) -> QueryResult:
         if "IS_ROLEMEMBER" in statement.text:
             return QueryResult(rows=[dict(self.privileges)], truncated=False)
+        if "fn_my_permissions" in statement.text:
+            granted = [{"permission_name": name} for name in self.database_permissions]
+            return QueryResult(rows=granted, truncated=False)
         self.statements.append((statement.text, execute_as))
         if self.error is not None:
             raise self.error
@@ -228,6 +232,32 @@ async def test_failed_attempts_are_bounded() -> None:
     assert toolbox._executor.statements == []  # type: ignore[attr-defined]
 
 
+async def test_successful_queries_count_towards_the_query_limit() -> None:
+    good = call("run_sql", {"sql": SALES_SQL})
+    result, model, toolbox, events = await run_agent(
+        [good, good, good, AIMessage(content="Done.")], max_queries=2
+    )
+
+    assert attempts(events) == ["ok", "ok"]
+    assert len(toolbox._executor.statements) == 2  # type: ignore[attr-defined]
+    feedback = [m for m in model.calls[-1] if isinstance(m, ToolMessage)][-1]
+    assert "attempt_limit" in str(feedback.content)
+    assert result.data[0].required_permission is Permission.SALES_READ
+
+
+async def test_memory_search_outage_is_a_tool_error() -> None:
+    class BrokenMemory:
+        async def search_examples(self, *args: Any, **kwargs: Any) -> list[Any]:
+            raise ConnectionError("search down")
+
+    toolbox = RecordingToolbox(FakeExecutor())
+    toolbox._memory = BrokenMemory()  # type: ignore[assignment]
+
+    with pytest.raises(SqlToolError) as caught:
+        await toolbox.search_examples("revenue", Department.SALES, SALES)
+    assert caught.value.code == "memory_unavailable"
+
+
 async def test_round_limit_forces_an_answer_from_existing_results() -> None:
     describe = call("describe_tables", {"tables": ["Sales.Store"]}, "c9")
     result, model, _, _ = await run_agent(
@@ -287,6 +317,19 @@ async def test_least_privilege_check_rejects_owner_or_writer() -> None:
     executor.privileges = {"is_owner": 0, "is_writer": 0, "is_ddl_admin": 0, "denies_writes": 0}
     with pytest.raises(LeastPrivilegeError):
         await toolbox.verify_least_privilege()
+
+
+async def test_least_privilege_check_rejects_risky_database_permissions() -> None:
+    executor = FakeExecutor()
+    toolbox = RecordingToolbox(executor)
+    executor.database_permissions = ["CONNECT", "ALTER ANY SCHEMA"]
+
+    with pytest.raises(LeastPrivilegeError, match="ALTER ANY SCHEMA"):
+        await toolbox.verify_least_privilege()
+
+
+def test_long_text_cells_are_cut() -> None:
+    assert to_json_value("x" * 1200, 1000) == "x" * 1000 + "\u2026"
 
 
 @pytest.mark.parametrize(

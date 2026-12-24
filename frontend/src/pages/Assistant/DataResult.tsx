@@ -41,7 +41,11 @@ function chartPoints(data: SqlData, chart: ChartSpec): Point[] {
   const index = (column: string) => data.columns.indexOf(column)
   const x = index(chart.x)
   return data.rows.slice(0, CHART_ROWS).map((row) => {
-    const point: Point = { [chart.x]: formatCell(row[x] ?? null) }
+    const raw = row[x] ?? null
+    // Scatter plots need numeric x values; other charts use display labels.
+    const point: Point = {
+      [chart.x]: chart.type === 'scatter' && typeof raw === 'number' ? raw : formatCell(raw, chart.x),
+    }
     for (const column of chart.y) {
       const value = row[index(column)]
       point[column] = typeof value === 'number' ? value : null
@@ -103,7 +107,13 @@ function ResultChart({ data, chart }: { data: SqlData; chart: ChartSpec }) {
     body = (
       <ScatterChart margin={{ top: 8, right: 16, bottom: 0, left: 8 }}>
         <CartesianGrid stroke={GRID} />
-        <XAxis dataKey={chart.x} name={columnLabel(chart.x)} tick={{ fill: AXIS, fontSize: 12 }} />
+        <XAxis
+          type="number"
+          dataKey={chart.x}
+          name={columnLabel(chart.x)}
+          tickFormatter={(v: number) => COMPACT.format(v)}
+          tick={{ fill: AXIS, fontSize: 12 }}
+        />
         <YAxis
           dataKey={numeric[0]}
           name={columnLabel(numeric[0] ?? '')}
@@ -179,7 +189,7 @@ export function DataResult({ data }: { data: SqlData }) {
             <tr>
               {data.columns.map((column, i) => (
                 <th
-                  key={column}
+                  key={i}
                   scope="col"
                   className={`px-2.5 py-1.5 font-medium ${numericColumns[i] ? 'text-right' : 'text-left'}`}
                 >
@@ -196,7 +206,7 @@ export function DataResult({ data }: { data: SqlData }) {
                     key={i}
                     className={`px-2.5 py-1.5 text-slate-800 ${numericColumns[i] ? 'text-right tabular-nums' : ''}`}
                   >
-                    {formatCell(value)}
+                    {formatCell(value, data.columns[i])}
                   </td>
                 ))}
               </tr>

@@ -111,12 +111,17 @@ Needs the assistant from 3b, AdventureWorks (2b or Azure SQL) and a SQL model. S
    ```
    and set `EDI_TEXT_TO_SQL__EXECUTE_AS_USER=edi_reader`. Without it the start-up check logs
    `Text-to-SQL disabled: the database user for generated SQL can write ...` and the assistant
-   answers from documents only.
+   answers from documents only. Then (local and Azure SQL) deny the never-available columns:
+   ```powershell
+   sqlcmd -S localhost -d AdventureWorks2022 -E -b -i database\migrations\003_deny_never_columns.sql
+   ```
 3. Train the agent memory (index `edi-sql-memory`, admin key from 3b):
    ```powershell
    cd backend; .\.venv\Scripts\python.exe -m app.text_to_sql.memory_cli train
    ```
-   Re-run it after editing `backend/app/text_to_sql/catalogs/*.yaml`.
+   Re-run it after editing `backend/app/text_to_sql/catalogs/*.yaml` (and
+   `python -m app.text_to_sql.schema_snapshot` after adding catalog tables or changing the
+   database schema). After an upgrade that changes the index schema, run `train --recreate`.
 4. Restart the backend: `Assistant ready` now logs `text_to_sql: true`. Data questions show a
    result table and chart; users with the `platform_admin` role (permission `sql:view`) also see
    the SQL.

@@ -121,7 +121,14 @@ class AssistantService:
             )
         final = snapshot.values.get("final")
         last_answer = None
-        if isinstance(final, FinalAnswer) and set(final.departments) <= principal.departments:
+        if (
+            isinstance(final, FinalAnswer)
+            and set(final.departments) <= principal.departments
+            and all(
+                d.required_permission is None or d.required_permission in principal.permissions
+                for d in final.data
+            )
+        ):
             last_answer = answer_payload(final, principal)
         return {
             "conversation_id": conversation_id,
@@ -162,6 +169,8 @@ class AssistantService:
 def answer_payload(final: FinalAnswer, principal: Principal) -> dict[str, Any]:
     """The answer as sent to the client; the SQL only for holders of `sql:view`."""
     payload = final.model_dump(mode="json")
+    for item in payload.get("data", []):
+        item.pop("required_permission", None)
     if not principal.has(Permission.SQL_VIEW):
         for item in payload.get("data", []):
             item["sql"] = None

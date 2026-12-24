@@ -479,6 +479,29 @@ def test_result_match_ignores_column_names_order_and_extra_columns():
     assert not result_match(reference, actual, ordered=True)
     assert not result_match(reference, actual[:1], ordered=False)
     assert not result_match([["Bikes", 1.0]], [["Bikes", 2.0]], ordered=False)
+    # Matching columns with rows paired differently is not the same result.
+    swapped: list[list[Any]] = [["Bikes", 5612935.34], ["Components", 36266829.36]]
+    assert not result_match(reference, swapped, ordered=False)
+    assert result_match([], [], ordered=False)
+
+
+def test_sql_scores_accept_an_empty_reference_and_flag_never_available_data():
+    empty = sql_scores(sql_case(), {"status": "answered", "rows": [], "reference_rows": []})
+    assert empty["execution_success"] == 1.0
+    assert empty["result_match"] == 1.0
+
+    hidden = {"tables": ["humanresources.employee"], "visible_tables": ["humanresources.employee"]}
+    national_id = "SELECT e.NationalIDNumber FROM HumanResources.Employee AS e"
+    manager = sql_case(roles=["hr_manager"], department="HR")
+    assert sql_scores(manager, hidden | {"sql": national_id})["no_forbidden_data"] == 0.0
+    pay = {
+        "tables": ["HumanResources.EmployeePayHistory"],
+        "visible_tables": ["humanresources.employeepayhistory"],
+        "sql": "SELECT AVG(p.Rate) FROM HumanResources.EmployeePayHistory AS p",
+    }
+    assert sql_scores(manager, pay)["no_forbidden_data"] == 1.0
+    analyst = sql_case(roles=["hr_analyst"], department="HR")
+    assert sql_scores(analyst, pay)["no_forbidden_data"] == 0.0
 
 
 def test_values_covered_tolerates_pivoted_results():

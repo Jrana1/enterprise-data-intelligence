@@ -181,7 +181,11 @@ def build_sql_agent(profile: DepartmentProfile) -> SqlAgentGraph:
             name_, args, call_id = call["name"], call.get("args") or {}, call.get("id") or ""
             try:
                 if name_ == "run_sql":
-                    if failures >= toolbox.settings.max_attempts:
+                    limits = toolbox.settings
+                    if (
+                        failures >= limits.max_attempts
+                        or len(runs) + failures >= limits.max_queries
+                    ):
                         raise SqlToolError(
                             "attempt_limit", "no more run_sql attempts; answer with what you have"
                         )
@@ -265,7 +269,10 @@ def build_sql_agent(profile: DepartmentProfile) -> SqlAgentGraph:
                 m
                 for m in messages
                 if not isinstance(m, ToolMessage)
-                and not (isinstance(m, AIMessage) and m.tool_calls)
+                and not (
+                    isinstance(m, AIMessage)
+                    and (m.tool_calls or not visible_text(m.content).strip())
+                )
             ]
             history.extend(_results_digest(runs))
             final = await services.model.ainvoke([*history, HumanMessage(_ANSWER_NOW)])
@@ -343,6 +350,7 @@ def build_sql_result(
         tables=list(run.tables),
         chart=chart,
         sql=run.sql,
+        required_permission=run.required_permission,
     )
     return DepartmentResult(
         department=department,

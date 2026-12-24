@@ -3,7 +3,7 @@ import pytest
 from app.rag.vector_store.azure_search import AccessFilterError
 from app.security.permissions import Department, Permission
 from app.text_to_sql.catalog import default_catalogs
-from app.text_to_sql.memory import memory_filter
+from app.text_to_sql.memory import build_memory_index, memory_filter
 from app.text_to_sql.training import (
     MemoryKind,
     MemoryStatus,
@@ -95,3 +95,10 @@ def test_memory_filter_restricts_department_permission_and_status() -> None:
     )
     with pytest.raises(AccessFilterError):
         memory_filter(Department.HR, set(), MemoryStatus.APPROVED)
+
+
+def test_fields_used_in_memory_filters_are_filterable() -> None:
+    fields = {f.name: f for f in build_memory_index("edi-sql-memory", 8).fields}
+    # memory_filter, list_by_status and pending_count_since (daily pending limit).
+    for name in ("kind", "department", "required_permission", "status", "created_by", "created_at"):
+        assert fields[name].filterable, name

@@ -100,12 +100,13 @@ SQL_AGENT_BUILDERS: dict[Department, Callable[[], SqlAgentGraph]] = {
 # Capabilities answered from the database (HYBRID also searches documents).
 DATABASE_CAPABILITIES = frozenset({Capability.SQL, Capability.ANALYTICS, Capability.HYBRID})
 DATA_SOURCE_NOTE = (
-    "Figures are computed from the Microsoft AdventureWorks sample database (orders until "
-    "2014-06-30), not from live company systems."
+    "Figures are computed from the Microsoft AdventureWorks sample database (data from 2011 to "
+    "2014), not from live company systems."
 )
 FINAL_ANSWER_TAG = "final_answer"
 PREFERENCES_NAMESPACE = "preferences"
 DEPARTMENTS_KEY = "edi_departments"
+PERMISSIONS_KEY = "edi_permissions"
 _MARKER = re.compile(r"\[([SHP]\d{1,3})\]")
 _MIN_REMAINING_STEPS = 6
 
@@ -133,20 +134,26 @@ def user_key(subject: str) -> str:
     return hashlib.sha256(subject.encode()).hexdigest()[:32]
 
 
-def answer_message(text: str, departments: Sequence[Department]) -> AIMessage:
-    """Assistant turn tagged with the departments whose documents it is based on."""
-    return AIMessage(
-        text, additional_kwargs={DEPARTMENTS_KEY: sorted(d.value for d in departments)}
-    )
+def answer_message(
+    text: str, departments: Sequence[Department], permissions: Sequence[Permission] = ()
+) -> AIMessage:
+    """Assistant turn tagged with its departments and the permissions its query results need."""
+    tags: dict[str, Any] = {DEPARTMENTS_KEY: sorted(d.value for d in departments)}
+    if permissions:
+        tags[PERMISSIONS_KEY] = sorted({p.value for p in permissions})
+    return AIMessage(text, additional_kwargs=tags)
 
 
 def is_visible(message: AnyMessage, principal: Principal) -> bool:
-    """Earlier answers stay visible only while the user can still read all their departments."""
+    """Earlier answers stay visible only while the user still has their departments and the
+    permissions their query results needed (e.g. pay data after a role change)."""
     if not isinstance(message, AIMessage):
         return True
     tagged = message.additional_kwargs.get(DEPARTMENTS_KEY, [])
     readable = {d.value for d in principal.departments}
-    return all(value in readable for value in tagged)
+    needed = message.additional_kwargs.get(PERMISSIONS_KEY, [])
+    granted = {p.value for p in principal.permissions}
+    return all(v in readable for v in tagged) and all(v in granted for v in needed)
 
 
 # --- nodes ------------------------------------------------------------------------------------
@@ -374,8 +381,9 @@ async def synthesize(state: AssistantState, runtime: Runtime[AgentContext]) -> d
     # Partial answers flagged insufficient_evidence still cite what they do state; their
     # citations were validated against the retrieved chunks, so they are kept.
     citations = {c.ref: c for r in results for c in r.citations}
-    # Database results are evidence like citations: the figures come from executed queries.
-    data = [d for r in results if r.status is AgentStatus.ANSWERED for d in r.data]
+    # Database results are evidence like citations (figures from executed queries); they are
+    # shown even when the agent could not write an answer for them.
+    data = [d for r in results if r.status is not AgentStatus.FAILED for d in r.data]
 
     with_evidence = [r for r in results if r.citations or r.data]
     if len(results) > 1 and with_evidence:
@@ -404,7 +412,8 @@ async def synthesize(state: AssistantState, runtime: Runtime[AgentContext]) -> d
         notes=_notes(state, results, used, routing, data, runtime),
         router_source=routing.router_source if routing else None,
     )
-    return {"final": final, "messages": [answer_message(text, departments)]}
+    permissions = [d.required_permission for d in data if d.required_permission is not None]
+    return {"final": final, "messages": [answer_message(text, departments, permissions)]}
 
 
 async def _combine(results: list[DepartmentResult], runtime: Runtime[AgentContext]) -> str:

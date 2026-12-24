@@ -216,8 +216,14 @@ class TextToSqlSettings(BaseModel):
     rows_for_model: int = Field(default=30, ge=1, le=200)
     # Generation attempts per question, including corrections after validation/database errors.
     max_attempts: int = Field(default=3, ge=1, le=5)
+    # All run_sql calls per question (successful ones included); bounds database load.
+    max_queries: int = Field(default=6, ge=1, le=20)
+    # Text cells longer than this are cut before they reach the model or the user.
+    max_cell_chars: int = Field(default=1000, ge=50, le=100_000)
     # Successful queries are stored as *pending* memory and used only after review.
     save_pending: bool = True
+    # Pending queries stored per user and 24 hours (review queue flooding guard).
+    pending_per_user_per_day: int = Field(default=20, ge=0, le=1000)
     # Database user the generated SQL runs as (EXECUTE AS USER ... / REVERT), e.g. edi_reader on a
     # local server where the connection itself has more rights. None = the connection's user.
     execute_as_user: str | None = Field(default=None, pattern=r"^[A-Za-z_][A-Za-z0-9_]{0,127}$")

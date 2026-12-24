@@ -9,7 +9,7 @@ import asyncio
 import contextlib
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any, Protocol
 
 from azure.core.credentials import AzureKeyCredential
@@ -104,8 +104,14 @@ def build_memory_index(name: str, dimensions: int) -> SearchIndex:
             type=SearchFieldDataType.Collection(SearchFieldDataType.String),
             filterable=True,
         ),
-        SimpleField(name="created_by", type=SearchFieldDataType.String),
-        SimpleField(name="created_at", type=SearchFieldDataType.DateTimeOffset, sortable=True),
+        # Filterable for the per-user daily limit of pending queries.
+        SimpleField(name="created_by", type=SearchFieldDataType.String, filterable=True),
+        SimpleField(
+            name="created_at",
+            type=SearchFieldDataType.DateTimeOffset,
+            sortable=True,
+            filterable=True,
+        ),
         SearchField(
             name=VECTOR_FIELD,
             type=SearchFieldDataType.Collection(SearchFieldDataType.Single),
@@ -307,11 +313,28 @@ class SqlMemoryStore:
     async def set_status(self, item_id: str, status: MemoryStatus) -> None:
         await self._client.merge_documents([{"id": item_id, "status": MemoryStatus(status).value}])
 
-    async def save_pending(self, item: MemoryItem) -> bool:
-        """Stores a candidate unless the same question and SQL were already saved or reviewed."""
+    async def pending_count_since(self, created_by: str, since: datetime) -> int:
+        """Pending items one user created since `since` (review queue flooding guard)."""
+        user = created_by.replace("'", "''")
+        condition = (
+            f"status eq '{MemoryStatus.PENDING.value}' and created_by eq '{user}' "
+            f"and created_at ge {since.astimezone(UTC).strftime('%Y-%m-%dT%H:%M:%SZ')}"
+        )
+        async with asyncio.timeout(self._search.timeout_seconds):
+            results = await self._client.search(
+                search_text="*", filter=condition, include_total_count=True, top=0
+            )
+            return int(await results.get_count() or 0)
+
+    async def save_pending(self, item: MemoryItem, *, daily_limit: int | None = None) -> bool:
+        """Stores a candidate unless it exists already or the user reached `daily_limit`."""
         if item.status is not MemoryStatus.PENDING:
             raise ValueError("only pending items are saved from user queries")
         if await self.get(item.id) is not None:
             return False
+        if daily_limit is not None:
+            since = datetime.now(UTC) - timedelta(days=1)
+            if await self.pending_count_since(item.created_by, since) >= daily_limit:
+                return False
         await self.upsert([item])
         return True

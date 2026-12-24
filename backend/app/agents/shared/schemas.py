@@ -5,7 +5,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from app.security.permissions import Department
+from app.security.permissions import Department, Permission
 
 DEPARTMENT_NAMES: dict[Department, str] = {
     Department.SALES: "Sales",
@@ -56,7 +56,8 @@ class ChartSpec(BaseModel):
 class SqlData(BaseModel):
     """Database values behind an answer: the result table, its chart and the executed SQL.
 
-    ``sql`` is removed by the service for callers without ``sql:view``.
+    ``sql`` is removed by the service for callers without ``sql:view``. ``required_permission``
+    (the weakest permission under which the SQL validates) is internal and never sent.
     """
 
     model_config = ConfigDict(frozen=True)
@@ -70,6 +71,7 @@ class SqlData(BaseModel):
     tables: list[str] = Field(default_factory=list)
     chart: ChartSpec | None = None
     sql: str | None = None
+    required_permission: Permission | None = None
 
 
 class DepartmentResult(BaseModel):

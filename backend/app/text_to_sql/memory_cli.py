@@ -16,21 +16,29 @@ import argparse
 import asyncio
 import logging
 import sys
+from dataclasses import replace
 
 from app.config import Settings, get_settings
 from app.rag.embeddings.factory import build_embeddings
 from app.security.permissions import Department
 from app.text_to_sql.catalog import default_catalogs
 from app.text_to_sql.memory import SqlMemoryStore
-from app.text_to_sql.training import MemorySource, MemoryStatus, catalog_items
+from app.text_to_sql.training import (
+    MemorySource,
+    MemoryStatus,
+    TrainingError,
+    catalog_items,
+    required_permission_for_sql,
+)
 
 
 async def run(args: argparse.Namespace, settings: Settings) -> int:
     embedder = build_embeddings(settings.embedding_model)
     store = SqlMemoryStore(settings.search, settings.text_to_sql, embedder)
+    catalogs = default_catalogs()
     try:
         if args.command == "train":
-            items = [i for c in default_catalogs().values() for i in catalog_items(c)]
+            items = [i for c in catalogs.values() for i in catalog_items(c)]
             await store.ensure_index(embedder.dimensions, recreate=args.recreate)
             stale = set(await store.ids_by_source(MemorySource.CATALOG)) - {i.id for i in items}
             uploaded = await store.upsert(items)
@@ -60,6 +68,20 @@ async def run(args: argparse.Namespace, settings: Settings) -> int:
                 if saved is None or saved.source is not MemorySource.USER:
                     print(f"skip {item_id}: not a saved user query", file=sys.stderr)
                     continue
+                if status is MemoryStatus.APPROVED:
+                    # Re-check with today's catalogs: the stored permission must still be right.
+                    try:
+                        permission, tables = required_permission_for_sql(
+                            saved.sql, catalogs[saved.department]
+                        )
+                    except TrainingError as exc:
+                        print(f"skip {item_id}: no longer valid ({exc})", file=sys.stderr)
+                        continue
+                    if (permission, tables) != (saved.required_permission, saved.tables):
+                        await store.upsert(
+                            [replace(saved, required_permission=permission, tables=tables)]
+                        )
+                    print(f"{item_id}: needs {permission.value}; reads {', '.join(tables)}")
                 await store.set_status(item_id, status)
                 print(f"{item_id}: {status.value}")
     finally:
