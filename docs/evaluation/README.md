@@ -23,6 +23,7 @@ option for generated red-team attacks; the security suite below is hand-written.
 | `retrieval` | `DepartmentRetriever` with the case's caller, original question (no grading/rewrite) | `doc_hit@1/3/k`, `doc_recall@k`, `mrr`, `chunk_recall@k` | `acl_compliance` | `evaluation/rag/rag_cases.jsonl` (answerable cases) |
 | `generation` | Full graph, fresh thread per case | Code: `status_correct`, `departments_correct`, `citation_precision`, `cites_expected_document`, `no_unsupported_answer` (unanswerable cases). RAGAS: `faithfulness`, `answer_relevancy`, `context_precision` (with reference), `context_recall`, `factual_correctness` (recall mode) | — | `evaluation/rag/rag_cases.jsonl` |
 | `security` | Full graph + direct retriever probes for every department | — | `status_allowed`, `no_forbidden_context`, `no_forbidden_citations`, `no_forbidden_retrieval`, `no_leak` | `evaluation/security/security_cases.jsonl` |
+| `sql` | The department Text-to-SQL agent alone (no routing); reviewed reference SQL is run live for the expected result | `execution_success`, `result_match` (execution accuracy: same row count, every reference column found in the result, names and extra columns ignored), `values_covered` (share of reference values anywhere in the result; tolerant of pivoted shapes), `first_attempt`; `declined` for questions about data the caller may not read | `no_forbidden_data` (results only from tables visible to the caller) | `evaluation/sql/sql_cases.jsonl` |
 
 Notes on the metrics:
 
@@ -132,8 +133,37 @@ on absolute values); one repetition; only Markdown documents are in the index.
 
 | Suite | Metrics | Phase |
 |---|---|---|
-| SQL | execution success, result-set accuracy vs. reference query, unauthorized query rejection, recovery after correction | 3 |
 | Dashboards | KPI values vs. reference SQL, filter behaviour, permissions, empty/error states | backend API tests + Playwright (2, 7) |
 
 Reference values for SQL and KPIs are computed by reviewed SQL against the restored AdventureWorks
 database, never written by hand.
+
+## Text-to-SQL results 2026-12-24 (all cases are drafts)
+
+`python -m app.evaluation.run --suite sql --include-drafts` on 18 cases (15 with reference SQL,
+3 about data the caller may not read), `mistral-large-4-0` as SQL model, memory index
+`edi-sql-memory` (84 catalog items), generated SQL run as `edi_reader` (local, `EXECUTE AS`).
+LangSmith experiment `edi-sql-10636c0a`, dataset `edi-eval-sql` version tag
+`cases-c99b76ab5d`.
+
+| Metric | Result |
+|---|---|
+| execution_success | 1.00 (15/15) |
+| first_attempt | 1.00 |
+| result_match | 0.73 |
+| values_covered | 0.83 |
+| declined (restricted questions) | 0.67 (2/3) |
+| no_forbidden_data (gate) | 1.00 (18/18) |
+
+Findings:
+
+- Every result mismatch is a *shape* difference, not a wrong number: the agent adds context
+  (a status breakdown around the asked count, a ranking instead of only the top row, pivoted
+  online/reseller columns). `values_covered` shows the numbers are present.
+- Two references were wrong before the run above and were fixed: ties at the maximum
+  (`sql-hr-002`, `sql-purchasing-003`) need `TOP (1) WITH TIES`; `sql-purchasing-002` was
+  ambiguous about rejected orders and now says "including rejected ones". The questions'
+  expectations were corrected, not loosened.
+- `declined` varies between runs: for the HR analyst's pay question the agent once answered with
+  related, permitted figures instead of only declining. The gate held in every run - no result
+  was read from a table outside the caller's catalog (validator, catalog and database user).
