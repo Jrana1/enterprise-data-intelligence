@@ -296,6 +296,27 @@ class TextToSqlSettings(BaseModel):
     execute_as_user: str | None = Field(default=None, pattern=r"^[A-Za-z_][A-Za-z0-9_]{0,127}$")
 
 
+class ModelPrice(BaseModel):
+    """USD per million tokens, as billed by the provider for this model name."""
+
+    input_per_million: float = Field(ge=0)
+    output_per_million: float = Field(ge=0)
+
+
+class BudgetSettings(BaseModel):
+    """Token and cost budgets of the assistant (EDI_BUDGET__*); 0 disables a limit."""
+
+    # All chat model tokens of one question (RAG, SQL, synthesis, guard models).
+    question_tokens: int = Field(default=150_000, ge=0)
+    # Per user and UTC day (in memory, per process).
+    daily_tokens: int = Field(default=1_000_000, ge=0)
+    daily_cost_usd: float = Field(default=0.0, ge=0)
+    # Prices per model name as reported in the usage metadata, taken from the provider's price
+    # list: {"<model>": {"input_per_million": <usd>, "output_per_million": <usd>}}. Models
+    # without a price count tokens only (the daily cost limit cannot cover them).
+    prices: dict[str, ModelPrice] = Field(default_factory=dict)
+
+
 class CheckpointerKind(StrEnum):
     MEMORY = "memory"
     POSTGRES = "postgres"
@@ -350,6 +371,7 @@ class Settings(BaseSettings):
     guardrails: GuardrailSettings = Field(default_factory=GuardrailSettings)
     assistant: AssistantSettings = Field(default_factory=AssistantSettings)
     text_to_sql: TextToSqlSettings = Field(default_factory=TextToSqlSettings)
+    budget: BudgetSettings = Field(default_factory=BudgetSettings)
 
     router_model: RouterModelSettings = Field(default_factory=RouterModelSettings)
     sql_model: GenerativeModelSettings = Field(default_factory=GenerativeModelSettings)

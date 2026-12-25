@@ -55,6 +55,8 @@ _MAX_CONTEXT_CHUNKS = 8
 MAX_QUERY_CHARS = 300
 # Tags the department's answer generation so the API can stream it (single-department runs).
 DEPARTMENT_ANSWER_TAG = "department_answer"
+# error_code of a department stopped by the question's token budget.
+BUDGET_EXCEEDED = "budget_exceeded"
 logger = logging.getLogger(__name__)
 
 
@@ -332,11 +334,17 @@ def failed_result(
     department: Department, error_code: str, *, database: bool = False
 ) -> DepartmentResult:
     source = "database query" if database else "document search"
+    answer = (
+        f"The {DEPARTMENT_NAMES[department]} {source} stopped: the token budget for this "
+        "question is used up."
+        if error_code == BUDGET_EXCEEDED
+        else f"The {DEPARTMENT_NAMES[department]} {source} is temporarily unavailable."
+    )
     return DepartmentResult(
         department=department,
         status=AgentStatus.FAILED,
         source="database" if database else "documents",
-        answer=f"The {DEPARTMENT_NAMES[department]} {source} is temporarily unavailable.",
+        answer=answer,
         error_code=error_code,
     )
 
