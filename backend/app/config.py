@@ -223,6 +223,29 @@ class ContentSafetySettings(BaseModel):
         return self.endpoint is not None
 
 
+PiiStrategyName = Literal["redact", "mask", "hash", "block"]
+_INPUT_PII: dict[str, PiiStrategyName] = {
+    "credit_card": "block",
+    "iban": "block",
+    "us_ssn": "block",
+    "email": "redact",
+    "phone": "redact",
+    "ip": "redact",
+}
+
+
+class GuardrailSettings(BaseModel):
+    """Input and output guardrails of the assistant (EDI_GUARDRAILS__*)."""
+
+    # PII in questions, per type (credit_card, iban, us_ssn, email, phone, ip): redact, mask or
+    # hash before any model, router or conversation history sees the question, or block (refuse
+    # the question). Types not listed are not checked.
+    input_pii: dict[str, PiiStrategyName] = Field(default_factory=lambda: dict(_INPUT_PII))
+    # Prompt Shields (needs EDI_CONTENT_SAFETY__ENDPOINT): user questions and retrieved passages.
+    shield_questions: bool = True
+    shield_documents: bool = True
+
+
 class TextToSqlSettings(BaseModel):
     """Text-to-SQL agents (department catalogs, agent memory, validation and execution)."""
 
@@ -302,6 +325,7 @@ class Settings(BaseSettings):
     )
     ingestion: IngestionSettings = Field(default_factory=IngestionSettings)
     content_safety: ContentSafetySettings = Field(default_factory=ContentSafetySettings)
+    guardrails: GuardrailSettings = Field(default_factory=GuardrailSettings)
     assistant: AssistantSettings = Field(default_factory=AssistantSettings)
     text_to_sql: TextToSqlSettings = Field(default_factory=TextToSqlSettings)
 

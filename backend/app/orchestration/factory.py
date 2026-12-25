@@ -17,7 +17,7 @@ from app.agents.routing.jev import (
     LlmRouter,
     RouterUnavailableError,
 )
-from app.agents.shared.context import AgentServices, SqlServices
+from app.agents.shared.context import AgentServices, GuardrailServices, SqlServices
 from app.agents.shared.llm import ModelNotConfiguredError, build_chat_model, model_label
 from app.config import CheckpointerKind, RouterFallback, Settings
 from app.database.executor import (
@@ -25,6 +25,8 @@ from app.database.executor import (
     QueryExecutionError,
     ReadOnlySqlExecutor,
 )
+from app.guardrails.content_safety import PromptShield
+from app.guardrails.pii import PiiPolicy
 from app.observability.langsmith import build_tracing
 from app.orchestration.checkpointing import BoundedInMemorySaver, postgres_persistence
 from app.orchestration.graph import build_graph
@@ -102,6 +104,7 @@ async def assistant_lifespan(settings: Settings) -> AsyncIterator[AssistantServi
             answer_model=answer_model,
             settings=settings.assistant,
             sql=await build_sql_services(settings, embedder, stack),
+            guardrails=build_guardrails(settings, stack),
         )
         graph = build_graph(checkpointer=checkpointer, store=store)
         tracing = build_tracing(settings.langsmith)
@@ -114,9 +117,27 @@ async def assistant_lifespan(settings: Settings) -> AsyncIterator[AssistantServi
                 "router_primary": "jev" if primary else "none",
                 "router_fallback": settings.router_model.fallback.value,
                 "text_to_sql": services.sql is not None,
+                "prompt_shields": services.guardrails.shield is not None,
             },
         )
         yield AssistantService(graph, services, tracing)
+
+
+def build_guardrails(settings: Settings, stack: AsyncExitStack) -> GuardrailServices:
+    """PII policy for questions and, when configured, Prompt Shields."""
+    guards = settings.guardrails
+    shield: PromptShield | None = None
+    if settings.content_safety.is_configured:
+        shield = PromptShield(settings.content_safety)
+        stack.push_async_callback(shield.aclose)
+    else:
+        logger.warning("Prompt Shields disabled: EDI_CONTENT_SAFETY__ENDPOINT is not set")
+    return GuardrailServices(
+        input_pii=PiiPolicy(guards.input_pii),
+        shield=shield,
+        shield_questions=guards.shield_questions,
+        shield_documents=guards.shield_documents,
+    )
 
 
 async def build_sql_services(

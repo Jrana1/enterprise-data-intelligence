@@ -5,13 +5,15 @@ credentials and clients are never persisted, and the principal cannot be altered
 """
 
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Protocol
 
 from langchain_core.language_models.chat_models import BaseChatModel
 
 from app.agents.routing.contracts import Router
 from app.config import AssistantSettings
+from app.guardrails.content_safety import ShieldResult
+from app.guardrails.pii import PiiPolicy
 from app.rag.models import RetrievedChunk
 from app.security.permissions import Department, Principal
 from app.text_to_sql.toolbox import SqlToolbox
@@ -31,6 +33,28 @@ class SqlServices:
     model: BaseChatModel
 
 
+class Shield(Protocol):
+    """Prompt Shields (app.guardrails.content_safety.PromptShield)."""
+
+    @property
+    def fail_closed(self) -> bool: ...
+
+    async def shield(
+        self, user_prompt: str | None, documents: Sequence[str] = ()
+    ) -> ShieldResult: ...
+
+
+@dataclass(frozen=True)
+class GuardrailServices:
+    """Input guardrails; the default checks nothing (tests, assistant without guardrails)."""
+
+    input_pii: PiiPolicy = field(default_factory=lambda: PiiPolicy({}))
+    # None = Prompt Shields not configured.
+    shield: Shield | None = None
+    shield_questions: bool = True
+    shield_documents: bool = True
+
+
 @dataclass(frozen=True)
 class AgentServices:
     router: Router
@@ -39,6 +63,7 @@ class AgentServices:
     answer_model: BaseChatModel
     settings: AssistantSettings
     sql: SqlServices | None = None
+    guardrails: GuardrailServices = field(default_factory=GuardrailServices)
 
 
 @dataclass(frozen=True)
