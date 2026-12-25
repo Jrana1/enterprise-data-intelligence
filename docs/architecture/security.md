@@ -11,7 +11,8 @@
 | Router → specialists | ✅ Authz gate after routing (`authorize` node in `app/orchestration/graph.py`): routed departments ∩ the principal's departments, >1 department requires `analytics:cross_department`; denied requests never reach retrieval or a model (tested). Clarification choices go back through the same gate |
 | Agents → SQL Server | ✅ Text-to-SQL agents ([text-to-sql.md](text-to-sql.md)): only the caller's visible department catalog reaches prompts, memory and validation; SQLGlot validation (single SELECT, no DML/DDL/EXEC/INTO/variables/table hints/table functions/cross-database names/system functions, table + column allowlist per caller, no `SELECT *`, enforced `TOP`); execution only via the central executor as `edi_reader` (local: `EXECUTE AS USER`), timeout, row cap, SQLSTATE-only errors; start-up refuses SQL agents when that identity could write or change the schema. SQL visible only with `sql:view`. ⏳ per-department database users |
 | Dashboards → SQL Server | ✅ Static parameterized queries in `app/dashboards/` run only via `app/database/executor.py`: timeout, row cap, rollback, generic errors, and a first-line statement guard (single comment-free SELECT/WITH, no write/exec/`INTO`/`OPENROWSET`/`xp_`/`sp_` keywords). The guard is not a SQL validator — model-generated SQL must also pass SQLGlot validation (Phase 3). ✅ Azure: contained read-only user `edi_reader` (SELECT on Sales/Production/Purchasing/HumanResources, DENY on credit-card and job-candidate tables, `db_denydatawriter`), encrypted connection; ⏳ per-department logins and curated views |
-| Agents → documents | ✅ `DepartmentRetriever` re-checks the department, then Azure AI Search runs with an OData pre-filter on `department` and `required_permission` (built from enums, deny by default); out-of-filter results are dropped. Retrieved text is treated as untrusted (see [agentic-rag.md](agentic-rag.md)) |
+| Agents → documents | ✅ `DepartmentRetriever` re-checks the department, then Azure AI Search runs with an OData pre-filter on `department` and `required_permission` (built from enums, deny by default); out-of-filter results are dropped. An optional year filter is appended with `and` (integer from code), never replacing the access filter. Retrieved text is treated as untrusted and screened by Prompt Shields (see [agentic-rag.md](agentic-rag.md), [guardrails.md](guardrails.md)) |
+| User → models | ✅ Input guardrails before any model, the router or the history: PII per type redacted or the question refused; Prompt Shields refuses prompt attacks (fail closed by default). Output guardrails: groundedness check by a guard model, PII masking of answers, snippets, result cells and streamed tokens. Token budgets per question and per user/day (429 `budget_exceeded`). See [guardrails.md](guardrails.md) |
 | Dashboards | ✅ Per-department endpoints `/api/v1/dashboards/{sales,hr,purchasing}/*` require the department's read permission (re-checked in each service), server-side filtering with validated parameters. HR pay and gender queries run only with `hr:sensitive:read`; pay averages for departments smaller than 5 employees are suppressed, and the gender split is company-wide only (never per department) and suppressed when any category, including an empty one, is below 5. `/api/v1/dashboards/overview` returns only permitted departments; the combined revenue-vs-spend view requires `Principal.can_access_departments` (both departments + `analytics:cross_department`) |
 | Monitoring | ✅ `/platform/models` exposes provider/model only (never URLs/keys); ⏳ traces without prompts/CoT |
 
@@ -56,10 +57,12 @@ Enforced in four layers: (1) SQL Server read-only user `edi_reader` with `db_den
   `vbaProject.bin`, HTML sniffing, image magic, UTF-8 text), size limit, corpus paths must stay
   inside the corpus root. ⏳ Upload endpoint for `knowledge:manage`.
 - Prompt-injection mitigation: retrieved text delimited and labelled untrusted (closing tags
-  neutralised); models have no tools; outputs are structured; citations must reference provided
-  documents and unknown markers are removed.
-- Runtime least privilege on Azure: the API identity has only *Search Index Data Reader*; index
-  writes and Document Intelligence use operator credentials during ingestion.
+  neutralised); passages with injected instructions removed by Prompt Shields before grading;
+  user prompt attacks refused; models have no tools; outputs are structured; citations must
+  reference provided documents and unknown markers are removed.
+- Runtime least privilege on Azure: the API identity has only *Search Index Data Reader* and
+  *Cognitive Services User* on the Content Safety account; index writes and Document
+  Intelligence use operator credentials during ingestion.
 
 ## Secrets
 

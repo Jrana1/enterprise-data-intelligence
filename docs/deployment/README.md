@@ -55,6 +55,12 @@ Index Data Reader*; ingestion runs from a workstation with the admin key
 them the assistant answers 503 (Mistral) or asks for clarification (Jev). Conversation memory in
 Azure is in-memory per replica (`EDI_ASSISTANT__CHECKPOINTER=memory`) until a PostgreSQL server is
 added.
+Guardrails use Azure AI Content Safety (`cs-edi-dev-<suffix>`, `content_safety_sku`: `F0`,
+`content_safety_location` defaults to `location`; Poland Central offers Prompt Shields) from
+`content_safety.tf`; the backend calls it with its managed identity (*Cognitive Services User*,
+`EDI_CONTENT_SAFETY__ENDPOINT` set by `apps.tf`). The groundedness check needs the
+`EDI_GUARD_MODEL__*` settings, which are not yet set on the container app (the check stays off
+there until they are).
 Not yet deployed: Key Vault, private networking, Application Insights, PostgreSQL.
 
 **One-time database setup** (from a PC with `az login`, SqlPackage and sqlcmd):
@@ -77,12 +83,14 @@ terraform apply -var-file=env/dev.tfvars \
   -var backend_image=unused -var frontend_image=unused \
   -target=azurerm_role_assignment.apps_acr_pull \
   -target=azurerm_role_assignment.apps_search_reader \
+  -target=azurerm_role_assignment.apps_content_safety_user \
   -target=azurerm_container_app_environment.main
 ```
 
-`apps_search_reader` (the backend identity's read access to Azure AI Search) has the same
-role-assignment requirement, so it is part of this bootstrap; re-run it once after adding `ai.tf`
-to an existing environment.
+`apps_search_reader` (the backend identity's read access to Azure AI Search) and
+`apps_content_safety_user` (Prompt Shields) have the same role-assignment requirement, so they are
+part of this bootstrap; re-run it once after adding `ai.tf` or `content_safety.tf` to an existing
+environment.
 
 After that, deploy by pushing to `main`. `backend_image`/`frontend_image` are required on purpose:
 a local `terraform apply` must pass the image tags currently deployed (see the latest pipeline run),

@@ -61,6 +61,15 @@ Verified on 2026-12-23 with `mistral-large-4-0` and `jev-1.14.0` (live run again
 
 `EDI_EVALUATION_MODEL__*` configures the LLM-as-judge for offline evaluation (`app/evaluation`, RAGAS). It is never used to answer users. RAGAS 0.4 needs an OpenAI-compatible client, so `BASE_URL` is required (Mistral: `https://api.mistral.ai/v1`). Use a different, non-reasoning model than the RAG/answer models (verified with `mistral-medium-latest` judging `mistral-large-4-0`) and leave room for long answers (`MAX_TOKENS=8192`). See [evaluation](../evaluation/README.md).
 
+## Guard model
+
+`EDI_GUARD_MODEL__*` (Mistral via LangChain, structured output `GroundednessVerdict`) checks at
+runtime whether an answer is supported by its cited passages and result tables (output guardrail,
+see [guardrails.md](guardrails.md)). It is a separate role: without it the check is off and
+`Assistant ready` logs `groundedness_check: false`; no other model is substituted. Verified with
+`mistral-medium-latest`. Prompt Shields (Azure AI Content Safety) is a classifier service, not a
+chat model, and is configured with `EDI_CONTENT_SAFETY__*`.
+
 ## Cross-cutting controls
 
 Timeouts, retry limits, token limits and per-role rate limits are configured per role. All model calls emit OpenTelemetry spans with role, provider, model, latency, token usage and outcome — never prompt text.

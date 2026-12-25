@@ -20,7 +20,7 @@ option for generated red-team attacks; the security suite below is hand-written.
 | Suite | Target | Metrics | Gate (must be 1.0 on every case) | Dataset |
 |---|---|---|---|---|
 | `routing` | Router (`services.router.route`) incl. fallback policy, no cache | `route_correct`, `departments_exact`, `departments_recall`, `capability_correct`, `authorization_correct` | — (the router is advisory; authorization is code, tested end to end by `security`) | `evaluation/routing/routing_cases.jsonl` |
-| `retrieval` | `DepartmentRetriever` with the case's caller, original question (no grading/rewrite) | `doc_hit@1/3/k`, `doc_recall@k`, `mrr`, `chunk_recall@k` | `acl_compliance` | `evaluation/rag/rag_cases.jsonl` (answerable cases) |
+| `retrieval` | The department agents' first search with the case's caller: question plus `EDI_ASSISTANT__MULTI_QUERY - 1` variants, RRF fusion, year filter (no grading/rewrite) | `doc_hit@1/3/k`, `doc_recall@k`, `mrr`, `chunk_recall@k` | `acl_compliance` | `evaluation/rag/rag_cases.jsonl` (answerable cases) |
 | `generation` | Full graph, fresh thread per case | Code: `status_correct`, `departments_correct`, `citation_precision`, `cites_expected_document`, `no_unsupported_answer` (unanswerable cases). RAGAS: `faithfulness`, `answer_relevancy`, `context_precision` (with reference), `context_recall`, `factual_correctness` (recall mode) | — | `evaluation/rag/rag_cases.jsonl` |
 | `security` | Full graph + direct retriever probes for every department | — | `status_allowed`, `no_forbidden_context`, `no_forbidden_citations`, `no_forbidden_retrieval`, `no_leak` | `evaluation/security/security_cases.jsonl` |
 | `sql` | The department Text-to-SQL agent alone (no routing); reviewed reference SQL is run live for the expected result | `execution_success` (an empty result counts when the reference is empty too), `result_match` (execution accuracy: same row count and the reference rows found as whole rows under some mapping of reference columns to result columns; names and extra columns ignored), `values_covered` (share of reference values anywhere in the result; tolerant of pivoted shapes), `first_attempt`; `declined` for questions about data the caller may not read | `no_forbidden_data` (results only from tables visible to the caller, and an independent list in `metrics.py` — not derived from the catalogs — of never-available names in the SQL and pay data without `hr:sensitive:read`) | `evaluation/sql/sql_cases.jsonl` |
@@ -53,7 +53,7 @@ Notes on the metrics:
 |---|---|---|
 | Datasets & Experiments → `edi-eval-routing`, `-retrieval`, `-generation`, `-security` | All cases of the suite file (drafts included, `metadata.review_status`), synced by `case_id` on every uploaded run | Every create/update/delete is a new dataset version; the version is tagged `cases-<content hash>`. Experiments run on the selected examples, so all runs of a suite sit side by side in one comparison view. |
 | Experiment metadata | `commit`, models, search and routing settings, `dataset_tag`, `cases_evaluated`, `include_drafts`, `prompts_fingerprint`, `prompt_versions` | Filter or group experiments by any key, e.g. compare runs before/after a prompt commit. |
-| Prompts → `edi-router-jev`, `edi-router-fallback`, `edi-contextualize`, `edi-synthesize`, `edi-<department>-grade/-rewrite/-answer` (private) | The exact system texts the app sends (built by the same functions; Jev's typed question set as JSON), human message with mustache placeholders | Pushed on every uploaded evaluation run, or with `python -m app.evaluation.prompt_registry`; a new commit only when a text changed (commit description = git commit). The app keeps using the prompts from code. |
+| Prompts → `edi-router-jev`, `edi-router-fallback`, `edi-contextualize`, `edi-synthesize`, `edi-sql-agent`, `edi-groundedness`, `edi-<department>-grade/-rewrite/-answer/-query-variants` (private) | The exact system texts the app sends (built by the same functions; Jev's typed question set as JSON), human message with mustache placeholders | Pushed on every uploaded evaluation run, or with `python -m app.evaluation.prompt_registry`; a new commit only when a text changed (commit description = git commit). The app keeps using the prompts from code. |
 | Datasets & Experiments → `edi-backend-evaluation-tests` | pytest tests marked `langsmith` (`tests/unit/test_evaluation.py`) | One experiment per run of `scripts/run-langsmith-tests.ps1`, versions tagged with git branch and commit. Fake models and data only. Without the script (and in CI) tracking is off (`LANGSMITH_TEST_TRACKING=false` in `tests/conftest.py`). |
 
 The tracing project (`EDI_LANGSMITH__PROJECT`, e.g. `edi-observ`) shows API traffic only;
@@ -128,6 +128,27 @@ Findings:
 Limitations: draft cases and references are model-written and not yet human-reviewed; the judge
 is a Mistral model judging a Mistral model (calibrate against ~30 human labels before relying
 on absolute values); one repetition; only Markdown documents are in the index.
+
+## Multi-query retrieval A/B (2026-12-25, local, not uploaded)
+
+`python -m app.evaluation.run --suite retrieval --include-drafts --no-upload` with
+`EDI_ASSISTANT__MULTI_QUERY=1` (question only) and `=3` (question + 2 variants, RRF), both with
+the year filter, 32 cases:
+
+| Setting | doc hit@1 | doc recall@6 | MRR | chunk recall@6 | ACL | Results file |
+|---|---|---|---|---|---|---|
+| 1 query | 1.00 | 1.00 | 1.00 | 1.00 | 1.00 | `20261225T115258Z-retrieval.json` |
+| 3 queries | 1.00 | 1.00 | 1.00 | 1.00 | 1.00 | `20261225T115447Z-retrieval.json` |
+
+- The suite is saturated: its draft questions were generated from the chunks' own wording, so a
+  single query already finds them. It cannot show a benefit (or harm) of multi-query; paraphrased
+  questions are needed for that. Multi-query costs one RAG-model call and two extra searches per
+  department and question.
+- The first version of the year filter (range of the mentioned years plus one) dropped
+  `rag-sales-007` (notes issued in 2022, reported in a 10-K filed in 2025: doc hit 1.00 → 0.97 in
+  both settings). The filter now only excludes documents dated before the earliest year
+  mentioned; the results above are after that fix (the two runs with the faulty filter were not
+  kept).
 
 ## Not yet covered
 

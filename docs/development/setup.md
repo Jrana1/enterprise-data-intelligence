@@ -66,10 +66,12 @@ and, for routing, a TypeSafe (Jev) key. See [agentic-rag.md](../architecture/age
    ```powershell
    .\scripts\setup-assistant.ps1
    ```
-   It applies only the AI resources from `infra/terraform/ai.tf` (Search, Document Intelligence,
-   the backend's *Search Index Data Reader* role; Terraform shows the plan and asks for
-   confirmation; the container apps are not touched), reads `search_endpoint`,
-   `search_admin_key`, `document_intelligence_endpoint` and `document_intelligence_key` from the
+   It applies only the AI resources from `infra/terraform/ai.tf` and
+   `infra/terraform/content_safety.tf` (Search, Document Intelligence, Content Safety F0 for
+   Prompt Shields, the backend's *Search Index Data Reader* and *Cognitive Services User* roles;
+   Terraform shows the plan and asks for confirmation; the container apps are not touched), reads
+   `search_endpoint`, `search_admin_key`, `document_intelligence_endpoint`,
+   `document_intelligence_key`, `content_safety_endpoint` and `content_safety_key` from the
    Terraform outputs into `backend/.env` without printing them, then runs ingestion with
    `--local-only` (dry run first). Options: `-SkipApply` (services exist), `-SkipIngest`,
    `-AllDocuments` (PDF/Office too, see step 4), `-Departments HR`, `-SearchLocation` /
@@ -93,8 +95,19 @@ and, for routing, a TypeSafe (Jev) key. See [agentic-rag.md](../architecture/age
    `__MAX_REQUEST_BYTES=4194304` (as in `.env.example`): pages 1–2 go to Document Intelligence,
    the rest to Docling. Docling on CPU takes roughly 10–30 s per page range for the first
    document (model loading) and less afterwards; long PDFs take minutes.
-5. Start the backend (section 3). The log line `Assistant ready` confirms the configuration;
-   `Assistant disabled: <reason>` names what is missing, and the endpoints answer 503.
+5. Guard model for the groundedness check: set `EDI_GUARD_MODEL__PROVIDER=mistral`,
+   `EDI_GUARD_MODEL__MODEL` (e.g. `mistral-medium-latest`) and `EDI_GUARD_MODEL__API_KEY`.
+   Without it the check is off. Budgets and PII policies have defaults
+   (`EDI_BUDGET__*`, `EDI_GUARDRAILS__*` in `.env.example`); see
+   [guardrails.md](../architecture/guardrails.md).
+6. Indexes created before the `year`/`version` fields existed: add them in place and fill them
+   from the corpus metadata (no extraction, no embeddings):
+   ```powershell
+   cd backend; .\.venv\Scripts\python.exe -m app.rag.ingestion.backfill_metadata ..\knowledge_base\public_corpus\downloads
+   ```
+7. Start the backend (section 3). The log line `Assistant ready` confirms the configuration
+   (`prompt_shields`, `groundedness_check`, `text_to_sql`); `Assistant disabled: <reason>` names
+   what is missing, and the endpoints answer 503.
 
 ## 3c. Text-to-SQL (data questions in the assistant)
 
