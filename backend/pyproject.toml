@@ -92,6 +92,16 @@ exclude = ["^\\.venv/"]
 module = ["opentelemetry.instrumentation.*"]
 ignore_missing_imports = true
 
+# Optional extras ("evaluation", "ingestion") are not installed in CI's ".[dev]" environment.
+[[tool.mypy.overrides]]
+module = ["ragas.*", "openai", "openai.*", "docling.*", "docling_core.*"]
+ignore_missing_imports = true
+
+[[tool.mypy.overrides]]
+module = ["app.evaluation.judge"]
+# The RAGAS embedding base class is Any when the "evaluation" extra is not installed.
+disallow_subclassing_any = false
+
 [[tool.mypy.overrides]]
 module = ["tests.*"]
 disallow_untyped_defs = false

@@ -400,7 +400,7 @@ async def test_run_assistant_reports_refusal_without_context():
 
 
 def example_for(case, **changes):
-    data = {
+    data: dict[str, Any] = {
         "inputs": example_inputs(case),
         "outputs": example_outputs(case),
         "metadata": example_metadata(case) | {"dataset_split": ["base"]},
