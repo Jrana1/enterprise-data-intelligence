@@ -201,6 +201,28 @@ class IngestionSettings(BaseModel):
         return self
 
 
+class ContentSafetySettings(BaseModel):
+    """Azure AI Content Safety: Prompt Shields for user prompts and retrieved documents.
+
+    No endpoint = Prompt Shields disabled (logged at start-up). No API key = Entra ID (managed
+    identity with the Cognitive Services User role).
+    """
+
+    endpoint: AnyHttpUrl | None = None
+    api_key: SecretStr | None = None
+    api_version: str = Field(default="2024-09-01", pattern=r"^\d{4}-\d{2}-\d{2}(-preview)?$")
+    timeout_seconds: float = Field(default=10.0, gt=0, le=60)
+    max_retries: int = Field(default=2, ge=0, le=5)
+    # Parallel requests per process (F0 allows 5 requests per second).
+    max_concurrency: int = Field(default=3, ge=1, le=32)
+    # Service unavailable after retries: refuse the request (True) or continue unchecked (False).
+    fail_closed: bool = True
+
+    @property
+    def is_configured(self) -> bool:
+        return self.endpoint is not None
+
+
 class TextToSqlSettings(BaseModel):
     """Text-to-SQL agents (department catalogs, agent memory, validation and execution)."""
 
@@ -279,6 +301,7 @@ class Settings(BaseSettings):
         default_factory=DocumentIntelligenceSettings
     )
     ingestion: IngestionSettings = Field(default_factory=IngestionSettings)
+    content_safety: ContentSafetySettings = Field(default_factory=ContentSafetySettings)
     assistant: AssistantSettings = Field(default_factory=AssistantSettings)
     text_to_sql: TextToSqlSettings = Field(default_factory=TextToSqlSettings)
 

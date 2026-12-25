@@ -172,6 +172,11 @@ resource "azurerm_container_app" "backend" {
         name  = "EDI_ASSISTANT__CHECKPOINTER"
         value = "memory"
       }
+      # Prompt Shields with the managed identity (Cognitive Services User).
+      env {
+        name  = "EDI_CONTENT_SAFETY__ENDPOINT"
+        value = azurerm_cognitive_account.content_safety.endpoint
+      }
       env {
         name  = "EDI_ROUTER_MODEL__MODEL"
         value = var.jev_model

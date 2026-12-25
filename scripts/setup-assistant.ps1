@@ -1,12 +1,13 @@
 <#
 .SYNOPSIS
-  Provision Azure AI Search + Document Intelligence, write their settings into backend/.env and
-  ingest the knowledge base.
+  Provision Azure AI Search, Document Intelligence and Content Safety, write their settings into
+  backend/.env and ingest the knowledge base.
 
 .DESCRIPTION
-  1. terraform apply limited to the AI resources (search service, Document Intelligence, the
-     backend identity's read role on Search). The container apps are NOT touched, so running
-     images are never replaced. Terraform shows the plan and asks for confirmation.
+  1. terraform apply limited to the AI resources (search service, Document Intelligence, Content
+     Safety for Prompt Shields, the backend identity's roles on Search and Content Safety). The
+     container apps are NOT touched, so running images are never replaced. Terraform shows the
+     plan and asks for confirmation.
   2. Reads endpoints and keys from Terraform outputs and writes them into backend/.env
      (git-ignored). Secrets are never printed.
   3. Ingests the corpus: Markdown/text only by default (fast, no Document Intelligence quota);
@@ -107,7 +108,9 @@ function Invoke-Main {
             '-var', 'backend_image=unused', '-var', 'frontend_image=unused',
             '-target=azurerm_search_service.main',
             '-target=azurerm_cognitive_account.document_intelligence',
-            '-target=azurerm_role_assignment.apps_search_reader'
+            '-target=azurerm_role_assignment.apps_search_reader',
+            '-target=azurerm_cognitive_account.content_safety',
+            '-target=azurerm_role_assignment.apps_content_safety_user'
         )
         if ($SearchLocation) { $applyArgs += @('-var', "search_location=$SearchLocation") }
         if ($DocumentIntelligenceLocation) {
@@ -126,6 +129,8 @@ function Invoke-Main {
         'EDI_DOCUMENT_INTELLIGENCE__API_KEY'           = Get-TerraformOutput 'document_intelligence_key'
         'EDI_DOCUMENT_INTELLIGENCE__MAX_PAGES'         = '2'
         'EDI_DOCUMENT_INTELLIGENCE__MAX_REQUEST_BYTES' = '4194304'
+        'EDI_CONTENT_SAFETY__ENDPOINT'                 = Get-TerraformOutput 'content_safety_endpoint'
+        'EDI_CONTENT_SAFETY__API_KEY'                  = Get-TerraformOutput 'content_safety_key'
     }
     Set-EnvValues -Path $EnvFile -Values $values
     Write-Host "    updated: $($values.Keys -join ', ')"

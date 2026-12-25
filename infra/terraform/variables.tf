@@ -84,6 +84,22 @@ variable "document_intelligence_sku" {
   }
 }
 
+variable "content_safety_location" {
+  description = "Region of Azure AI Content Safety (must offer Prompt Shields). Null = `location`."
+  type        = string
+  default     = null
+}
+
+variable "content_safety_sku" {
+  description = "F0 (free, 5 requests/s, no groundedness detection) or S0 (pay per 1,000 text records)."
+  type        = string
+  default     = "F0"
+  validation {
+    condition     = contains(["F0", "S0"], var.content_safety_sku)
+    error_message = "content_safety_sku must be F0 or S0."
+  }
+}
+
 variable "mistral_api_key" {
   description = "Mistral API key for the RAG specialists and embeddings. Empty = assistant unavailable."
   type        = string
