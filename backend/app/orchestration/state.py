@@ -49,6 +49,8 @@ class FinalAnswer(BaseModel):
     departments: list[Department] = Field(default_factory=list)
     notes: list[str] = Field(default_factory=list)
     router_source: str | None = None
+    # Groundedness check: True/False when checked, None when not checked or unavailable.
+    grounded: bool | None = None
 
 
 def reset_or_extend(

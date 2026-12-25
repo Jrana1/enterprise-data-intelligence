@@ -27,6 +27,7 @@ class ModelRole(StrEnum):
     RAG = "rag"
     ANSWER = "answer"
     EMBEDDING = "embedding"
+    GUARD = "guard"
 
 
 class RouterFallback(StrEnum):
@@ -232,6 +233,13 @@ _INPUT_PII: dict[str, PiiStrategyName] = {
     "phone": "redact",
     "ip": "redact",
 }
+_OUTPUT_PII: dict[str, PiiStrategyName] = {
+    "credit_card": "mask",
+    "iban": "redact",
+    "us_ssn": "redact",
+    "email": "mask",
+    "phone": "mask",
+}
 
 
 class GuardrailSettings(BaseModel):
@@ -244,6 +252,20 @@ class GuardrailSettings(BaseModel):
     # Prompt Shields (needs EDI_CONTENT_SAFETY__ENDPOINT): user questions and retrieved passages.
     shield_questions: bool = True
     shield_documents: bool = True
+    # PII in answers, result cells and source snippets (same types and strategies, except block).
+    # Streamed text is held back by a few characters so it can be masked before it is shown.
+    output_pii: dict[str, PiiStrategyName] = Field(default_factory=lambda: dict(_OUTPUT_PII))
+    # Groundedness check of answers against the cited passages and result tables (needs
+    # EDI_GUARD_MODEL__*): annotate = keep the answer with a warning, withhold = replace it.
+    groundedness: bool = True
+    groundedness_action: Literal["annotate", "withhold"] = "annotate"
+    groundedness_max_source_chars: int = Field(default=40_000, ge=1000, le=200_000)
+
+    @model_validator(mode="after")
+    def _no_blocking_output(self) -> Self:
+        if "block" in self.output_pii.values():
+            raise ValueError("output_pii cannot block; use redact, mask or hash")
+        return self
 
 
 class TextToSqlSettings(BaseModel):
@@ -334,6 +356,8 @@ class Settings(BaseSettings):
     rag_model: GenerativeModelSettings = Field(default_factory=GenerativeModelSettings)
     answer_model: GenerativeModelSettings = Field(default_factory=GenerativeModelSettings)
     embedding_model: EmbeddingModelSettings = Field(default_factory=EmbeddingModelSettings)
+    # Output guardrail: groundedness check of answers against their sources (structured output).
+    guard_model: GenerativeModelSettings = Field(default_factory=GenerativeModelSettings)
     # LLM-as-judge for offline evaluation (app.evaluation) only; never used to answer users.
     # OpenAI-compatible chat endpoint; base_url is required.
     evaluation_model: GenerativeModelSettings = Field(default_factory=GenerativeModelSettings)
@@ -377,6 +401,7 @@ class Settings(BaseSettings):
             ModelRole.RAG: self.rag_model,
             ModelRole.ANSWER: self.answer_model,
             ModelRole.EMBEDDING: self.embedding_model,
+            ModelRole.GUARD: self.guard_model,
         }
         return mapping[role]
 

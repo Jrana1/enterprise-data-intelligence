@@ -12,6 +12,8 @@ from app.agents.shared.context import AgentContext, AgentServices
 from app.agents.shared.llm import visible_text
 from app.agents.shared.rag_agent import DEPARTMENT_ANSWER_TAG
 from app.agents.shared.schemas import CITATION_PREFIX
+from app.guardrails.output import MaskedStream
+from app.guardrails.pii import PiiPolicy
 from app.observability.langsmith import LangSmithTracing
 from app.orchestration.graph import (
     FINAL_ANSWER_TAG,
@@ -145,7 +147,7 @@ class AssistantService:
         request_id: str | None,
     ) -> AsyncIterator[AssistantEvent]:
         config = self._config(principal, conversation_id)
-        stream = _TokenFilter()
+        stream = _TokenFilter(self._services.guardrails.output_pii)
         async for part in self.graph.astream(
             graph_input,
             self._run_config(principal, conversation_id, request_id),
@@ -182,11 +184,14 @@ class _TokenFilter:
 
     Shown: the combined (multi-department) answer, and a department agent's answer when it is
     the only authorized department. Parallel department answers would interleave, so they are
-    not streamed. Only visible text is forwarded, never model reasoning.
+    not streamed. Only visible text is forwarded, never model reasoning, and it is masked by the
+    output PII policy before it is shown (the final answer event carries the masked full text).
     """
 
-    def __init__(self) -> None:
+    def __init__(self, output_pii: PiiPolicy | None = None) -> None:
         self._single_department: Department | None = None
+        policy = output_pii or PiiPolicy({})
+        self._streams = {"final": MaskedStream(policy), "department": MaskedStream(policy)}
 
     def to_event(self, part: Any) -> AssistantEvent | None:
         mode = part.get("type")
@@ -208,7 +213,8 @@ class _TokenFilter:
         if not text:
             return None
         if FINAL_ANSWER_TAG in tags:
-            return {"event": "token", "data": {"text": text}}
+            text = self._streams["final"].push(text)
+            return {"event": "token", "data": {"text": text}} if text else None
         department = self._single_department
         if (
             department is not None
@@ -217,5 +223,8 @@ class _TokenFilter:
         ):
             # Department answers cite documents as [n]; the prefix lets the client show [H1].
             prefix = CITATION_PREFIX[department]
+            text = self._streams["department"].push(text)
+            if not text:
+                return None
             return {"event": "token", "data": {"text": text, "citation_prefix": prefix}}
         return None

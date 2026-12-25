@@ -10,9 +10,15 @@ from app.agents.routing.contracts import Capability
 from app.agents.shared.context import AgentServices, GuardrailServices
 from app.config import AssistantSettings
 from app.guardrails.content_safety import ContentSafetyError, ShieldResult
+from app.guardrails.output import GroundednessVerdict, MaskedStream
 from app.guardrails.pii import PiiPolicy, detect_iban, detect_phone, detect_us_ssn
 from app.orchestration.checkpointing import BoundedInMemorySaver
-from app.orchestration.graph import WITHHELD_QUESTION, ClarificationResponse, build_graph
+from app.orchestration.graph import (
+    WITHHELD_ANSWER,
+    WITHHELD_QUESTION,
+    ClarificationResponse,
+    build_graph,
+)
 from app.orchestration.service import AssistantService
 from app.rag.models import RetrievedChunk
 from app.security.permissions import Department, Principal
@@ -140,6 +146,7 @@ def guarded_service(
     retriever: StubRetriever | None = None,
     pii: dict[str, Any] | None = None,
     rag_model: FakeChatModel | None = None,
+    **guards: Any,
 ) -> tuple[AssistantService, StubRetriever, Any]:
     retriever = retriever or StubRetriever()
     rag_model = rag_model or rag()
@@ -152,6 +159,7 @@ def guarded_service(
         guardrails=GuardrailServices(
             input_pii=PiiPolicy(pii if pii is not None else {"email": "redact", "iban": "block"}),
             shield=shield,
+            **guards,
         ),
     )
     graph = build_graph(checkpointer=BoundedInMemorySaver(max_threads=10), store=InMemoryStore())
@@ -294,3 +302,121 @@ async def test_clarification_questions_pass_the_input_guard() -> None:
 
     assert final["status"] == "refused"
     assert router.questions == ["what about it?"]
+
+
+# --- output guardrails ------------------------------------------------------------------------
+
+OUTPUT_PII = PiiPolicy({"email": "mask", "credit_card": "mask"})
+LEAKY_ANSWER = (
+    "Relocation requests go through the People team and take about four weeks to process "
+    "[1]. Contact jane.doe@example.com with questions about the relocation process."
+)
+
+
+def test_masked_stream_never_releases_a_raw_identifier() -> None:
+    stream = MaskedStream(OUTPUT_PII)
+    text = "Write to jane.doe@example.com today. " + "Details follow in the policy. " * 4
+    released = "".join(stream.push(text[i : i + 5]) for i in range(0, len(text), 5))
+
+    assert "example.com" not in released
+    assert OUTPUT_PII.apply(text).text.startswith(released)
+    assert released  # long enough to release a stable prefix
+
+
+def guard_model(verdict: GroundednessVerdict, seen: list[str]) -> FakeChatModel:
+    def respond(schema: type[BaseModel], messages: list[BaseMessage]) -> BaseModel:
+        assert schema is GroundednessVerdict
+        seen.extend(str(m.content) for m in messages)
+        return verdict
+
+    return make_model(respond)
+
+
+async def test_answer_pii_is_masked_in_tokens_answer_and_history() -> None:
+    service, _, _ = guarded_service(
+        StubRouter({Department.HR}),
+        None,
+        rag_model=rag(LEAKY_ANSWER),
+        output_pii=OUTPUT_PII,
+    )
+
+    events = await collect(service.ask(PRINCIPALS["hr"], "c1", "How do I relocate?"))
+
+    final = final_of(events)
+    assert "jane.doe@****.com" in final["answer"]
+    tokens = "".join(e["data"]["text"] for e in events if e["event"] == "token")
+    assert "example.com" not in tokens
+    history = await service.conversation(PRINCIPALS["hr"], "c1")
+    assert "example.com" not in str(history)
+
+
+async def test_unsupported_claims_are_flagged_with_full_passages_as_sources() -> None:
+    seen: list[str] = []
+    verdict = GroundednessVerdict(grounded=False, unsupported_claims=["takes about four weeks"])
+    service, _, _ = guarded_service(
+        StubRouter({Department.HR}),
+        None,
+        guard_model=guard_model(verdict, seen),
+    )
+
+    events = await collect(service.ask(PRINCIPALS["hr"], "c1", "How long does it take?"))
+
+    final = final_of(events)
+    assert final["status"] == "answered"
+    assert final["grounded"] is False
+    assert any(
+        'could not be verified in the sources ("takes about four weeks")' in n
+        for n in final["notes"]
+    )
+    # The guard model sees the full cited passage, not the 400-character snippet.
+    assert any("HR fact number 0." in text for text in seen)
+    snapshot = await service.graph.aget_state(service._config(PRINCIPALS["hr"], "c1"))
+    assert snapshot.values.get("department_results") == []
+
+
+async def test_withhold_mode_replaces_an_unsupported_answer() -> None:
+    service, _, _ = guarded_service(
+        StubRouter({Department.HR}),
+        None,
+        guard_model=guard_model(GroundednessVerdict(grounded=False), []),
+        groundedness_action="withhold",
+    )
+
+    final = final_of(await collect(service.ask(PRINCIPALS["hr"], "c1", "Leave rules?")))
+
+    assert final["status"] == "insufficient_evidence"
+    assert final["answer"] == WITHHELD_ANSWER
+    assert final["citations"] == []
+
+
+async def test_supported_answers_pass_and_refusals_are_not_checked() -> None:
+    seen: list[str] = []
+    service, _, _ = guarded_service(
+        StubRouter({Department.HR}),
+        None,
+        guard_model=guard_model(GroundednessVerdict(grounded=True), seen),
+    )
+
+    final = final_of(await collect(service.ask(PRINCIPALS["hr"], "c1", "Leave rules?")))
+    assert final["grounded"] is True
+    seen.clear()
+
+    refused = final_of(await collect(service.ask(PRINCIPALS["sales"], "c2", "Leave rules?")))
+    assert refused["status"] == "refused"
+    assert refused["grounded"] is None
+    assert seen == []
+
+
+async def test_failing_groundedness_check_keeps_the_answer_with_a_note() -> None:
+    def broken(schema: type[BaseModel], messages: list[BaseMessage]) -> BaseModel:
+        raise RuntimeError("guard model down")
+
+    service, _, _ = guarded_service(
+        StubRouter({Department.HR}), None, guard_model=make_model(broken)
+    )
+
+    final = final_of(await collect(service.ask(PRINCIPALS["hr"], "c1", "Leave rules?")))
+
+    assert final["status"] == "answered"
+    assert final["grounded"] is None
+    assert "The automatic fact check was not available for this answer." in final["notes"]

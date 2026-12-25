@@ -50,6 +50,8 @@ export interface FinalAnswer {
   departments: Department[]
   notes: string[]
   router_source: string | null
+  /** Groundedness check: true/false when checked, null/absent when not checked. */
+  grounded?: boolean | null
 }
 
 export interface ClarificationRequest {
@@ -89,11 +91,12 @@ export type ProgressEvent =
   | { type: 'department_finished'; department: Department; status: string; capability?: 'SQL' }
   | {
       type: 'guardrail'
-      stage: 'input' | 'clarification' | 'documents'
-      action: 'blocked' | 'redacted' | 'removed'
+      stage: 'input' | 'clarification' | 'documents' | 'output'
+      action: 'blocked' | 'redacted' | 'removed' | 'checked' | 'masked'
       types?: string[]
       department?: Department
       count?: number
+      grounded?: boolean
     }
 
 export interface StreamErrorEvent {

@@ -130,6 +130,24 @@ describe('AssistantPage', () => {
     )
   })
 
+  it('marks answers that failed the fact check', async () => {
+    mockApi({
+      '/api/v1/me': () => jsonResponse(ME),
+      '/messages': () =>
+        sseResponse([
+          sse('progress', { type: 'guardrail', stage: 'output', action: 'checked', grounded: false }),
+          sse('answer', { ...ANSWER, grounded: false, notes: ['Automatic fact check: ...'] }),
+        ]),
+    })
+    renderWithProviders(<AssistantPage />, '/assistant')
+
+    await askQuestion('How long is probation?')
+
+    const answer = await screen.findByRole('article', { name: 'Assistant answer' })
+    expect(await within(answer).findByText('Not fully verified')).toBeInTheDocument()
+    expect(within(answer).getByText('Automatic fact check: ...')).toBeInTheDocument()
+  })
+
   it('renders GFM tables and never renders HTML, links or images from the model answer', async () => {
     mockApi({
       '/api/v1/me': () => jsonResponse(ME),

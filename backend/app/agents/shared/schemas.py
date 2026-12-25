@@ -89,3 +89,6 @@ class DepartmentResult(BaseModel):
     error_code: str | None = None
     # Retrieved passages removed by Prompt Shields (injected instructions).
     withheld_passages: int = Field(default=0, ge=0)
+    # Full text of the cited passages by ref, for the groundedness check. Cleared from the
+    # conversation state by the output guard; never sent to the client.
+    evidence: dict[str, str] = Field(default_factory=dict)
