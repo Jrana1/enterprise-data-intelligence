@@ -58,7 +58,12 @@ from app.agents.shared.prompts import (
     SYNTHESIZE_SYSTEM,
     StandaloneQuestion,
 )
-from app.agents.shared.rag_agent import TRANSIENT_RETRY, DepartmentAgentGraph, failed_result
+from app.agents.shared.rag_agent import (
+    BUDGET_EXCEEDED,
+    TRANSIENT_RETRY,
+    DepartmentAgentGraph,
+    failed_result,
+)
 from app.agents.shared.schemas import (
     DEPARTMENT_NAMES,
     AgentStatus,
@@ -67,6 +72,7 @@ from app.agents.shared.schemas import (
     SqlData,
 )
 from app.agents.shared.sql_agent import SqlAgentGraph, build_sql_agent
+from app.guardrails.budget import BudgetExceededError
 from app.guardrails.input import InputBlock, QuestionCheck, check_question
 from app.guardrails.output import check_groundedness, format_sources, mask_citation, mask_data
 from app.guardrails.pii import describe as describe_pii
@@ -632,7 +638,9 @@ def _notes(
         failed = [
             DEPARTMENT_NAMES[r.department]
             for r in results
-            if r.status is AgentStatus.FAILED and r.source == source
+            if r.status is AgentStatus.FAILED
+            and r.source == source
+            and r.error_code != BUDGET_EXCEEDED
         ]
         if failed:
             notes.append(f"{label} failed for: {', '.join(failed)}.")
@@ -644,6 +652,10 @@ def _notes(
         notes.append(
             "Live database figures are not available in the assistant yet; this answer is "
             "based on documents only."
+        )
+    if any(r.error_code == BUDGET_EXCEEDED for r in results):
+        notes.append(
+            "The token budget for this question was reached, so the answer may be incomplete."
         )
     if data:
         notes.append(DATA_SOURCE_NOTE)
@@ -676,7 +688,12 @@ def department_error_handler(
                 "error": type(error.error).__name__,
             },
         )
-        result = failed_result(department, type(error.error).__name__, database=database)
+        code = (
+            BUDGET_EXCEEDED
+            if isinstance(error.error, BudgetExceededError)
+            else type(error.error).__name__
+        )
+        result = failed_result(department, code, database=database)
         return Command(goto="synthesize", update={"department_results": [result]})
 
     kind = "sql_" if database else ""

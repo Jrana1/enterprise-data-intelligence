@@ -12,6 +12,7 @@ from app.agents.shared.context import AgentContext, AgentServices
 from app.agents.shared.llm import visible_text
 from app.agents.shared.rag_agent import DEPARTMENT_ANSWER_TAG
 from app.agents.shared.schemas import CITATION_PREFIX
+from app.guardrails.budget import BudgetGuard
 from app.guardrails.output import MaskedStream
 from app.guardrails.pii import PiiPolicy
 from app.observability.langsmith import LangSmithTracing
@@ -41,10 +42,12 @@ class AssistantService:
         graph: AssistantGraph,
         services: AgentServices,
         tracing: LangSmithTracing | None = None,
+        budget: BudgetGuard | None = None,
     ) -> None:
         self.graph = graph
         self._services = services
         self._tracing = tracing
+        self._budget = budget
 
     @property
     def services(self) -> AgentServices:
@@ -73,6 +76,14 @@ class AssistantService:
             config["callbacks"] = [self._tracing.tracer(metadata)]
             config["metadata"] = metadata
         return config
+
+    def check_budget(self, principal: Principal) -> None:
+        """Raises BudgetExceededError when the user's daily budget is used up."""
+        if self._budget is not None:
+            self._budget.check(user_key(principal.subject))
+
+    def usage(self, principal: Principal) -> dict[str, Any] | None:
+        return self._budget.status(user_key(principal.subject)) if self._budget else None
 
     def _context(self, principal: Principal, request_id: str | None) -> AgentContext:
         return AgentContext(principal=principal, services=self._services, request_id=request_id)
@@ -148,17 +159,27 @@ class AssistantService:
     ) -> AsyncIterator[AssistantEvent]:
         config = self._config(principal, conversation_id)
         stream = _TokenFilter(self._services.guardrails.output_pii)
-        async for part in self.graph.astream(
-            graph_input,
-            self._run_config(principal, conversation_id, request_id),
-            context=self._context(principal, request_id),
-            stream_mode=["custom", "messages", "updates"],
-            subgraphs=True,
-            version="v2",
-        ):
-            event = stream.to_event(part)
-            if event is not None:
-                yield event
+        run_config = self._run_config(principal, conversation_id, request_id)
+        budget = self._budget.question_budget(user_key(principal.subject)) if self._budget else None
+        if budget is not None:
+            existing = run_config.get("callbacks")
+            run_config["callbacks"] = [*(existing if isinstance(existing, list) else []), budget]
+        try:
+            async for part in self.graph.astream(
+                graph_input,
+                run_config,
+                context=self._context(principal, request_id),
+                stream_mode=["custom", "messages", "updates"],
+                subgraphs=True,
+                version="v2",
+            ):
+                event = stream.to_event(part)
+                if event is not None:
+                    yield event
+        finally:
+            # Also when the client disconnects: the tokens were spent.
+            if self._budget is not None and budget is not None:
+                self._budget.record(user_key(principal.subject), budget)
         snapshot = await self.graph.aget_state(config)
         if snapshot.interrupts:
             yield {"event": "clarification", "data": snapshot.interrupts[0].value}

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 'react'
 import { useCurrentUser } from '../../hooks/useCurrentUser'
 import { useAssistantChat, type Turn } from '../../hooks/useAssistantChat'
+import { useAssistantUsage } from '../../hooks/useAssistantUsage'
 import type { Department } from '../../types/api'
 import type { AnswerStatus, ClarificationRequest, ProgressEvent } from '../../types/assistant'
 import { AnswerMarkdown } from './AnswerMarkdown'
@@ -39,6 +40,27 @@ const STATUS_STYLES: Record<AnswerStatus, { label: string; className: string }> 
   error: { label: 'Error', className: 'bg-rose-50 text-rose-800 border-rose-200' },
 }
 
+const TOKENS = new Intl.NumberFormat('en-US')
+const USD = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 4 })
+
+/** Today's token (and cost) usage against the daily limits; hidden until the API reports it. */
+function UsageLine({ refresh }: { refresh: number }) {
+  const usage = useAssistantUsage(refresh).data
+  if (!usage || usage.date === undefined) return null
+  const tokens = usage.daily_tokens
+    ? `${TOKENS.format(usage.tokens)} of ${TOKENS.format(usage.daily_tokens)} tokens`
+    : `${TOKENS.format(usage.tokens)} tokens`
+  const cost = usage.daily_cost_usd
+    ? ` · ${USD.format(usage.cost_usd)} of ${USD.format(usage.daily_cost_usd)}`
+    : ''
+  return (
+    <p className="mt-1 text-xs text-slate-500">
+      Usage today: {tokens}
+      {cost}
+    </p>
+  )
+}
+
 export function AssistantPage() {
   const me = useCurrentUser()
   const departments = me.data?.departments ?? []
@@ -61,6 +83,7 @@ export function AssistantPage() {
             Answers from department documents and databases you are allowed to read, with sources and result
             tables.
           </p>
+          <UsageLine refresh={turns.filter((t) => !t.pending).length} />
         </div>
         {turns.length > 0 && (
           <button

@@ -130,6 +130,27 @@ describe('AssistantPage', () => {
     )
   })
 
+  it('shows the daily usage against the limits', async () => {
+    mockApi({
+      '/api/v1/me': () => jsonResponse(ME),
+      '/api/v1/assistant/usage': () =>
+        jsonResponse({
+          date: '2026-12-25',
+          tokens: 12345,
+          cost_usd: 0.0123,
+          daily_tokens: 1000000,
+          daily_cost_usd: 2,
+          question_tokens: 150000,
+          cost_complete: true,
+        }),
+    })
+    renderWithProviders(<AssistantPage />, '/assistant')
+
+    expect(
+      await screen.findByText('Usage today: 12,345 of 1,000,000 tokens · $0.0123 of $2.00'),
+    ).toBeInTheDocument()
+  })
+
   it('marks answers that failed the fact check', async () => {
     mockApi({
       '/api/v1/me': () => jsonResponse(ME),

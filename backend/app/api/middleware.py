@@ -26,6 +26,20 @@ SECURITY_HEADERS = {
 }
 
 
+class CodedHTTPException(StarletteHTTPException):
+    """HTTP error with a specific error code (default: http_<status>)."""
+
+    def __init__(
+        self,
+        status_code: int,
+        code: str,
+        detail: str,
+        headers: dict[str, str] | None = None,
+    ) -> None:
+        super().__init__(status_code=status_code, detail=detail, headers=headers)
+        self.code = code
+
+
 def _error_body(code: str, message: str) -> dict[str, dict[str, str | None]]:
     return {"error": {"code": code, "message": message, "request_id": request_id_var.get()}}
 
@@ -62,7 +76,9 @@ def install_exception_handlers(app: FastAPI) -> None:
     async def http_error(request: Request, exc: StarletteHTTPException) -> JSONResponse:
         return JSONResponse(
             status_code=exc.status_code,
-            content=_error_body(f"http_{exc.status_code}", str(exc.detail)),
+            content=_error_body(
+                getattr(exc, "code", None) or f"http_{exc.status_code}", str(exc.detail)
+            ),
             headers=exc.headers,
         )
 

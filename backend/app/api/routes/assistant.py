@@ -16,8 +16,10 @@ from fastapi import APIRouter, Depends, HTTPException, Path, Query, Request, sta
 from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel, Field
 
+from app.api.middleware import CodedHTTPException
 from app.api.rate_limit import Lease, RateLimitExceededError, UserRateLimiter
 from app.config import Settings
+from app.guardrails.budget import BudgetExceededError
 from app.observability.logging import request_id_var
 from app.orchestration.graph import ClarificationResponse
 from app.orchestration.service import AssistantEvent, AssistantService, NoPendingClarificationError
@@ -57,6 +59,18 @@ def get_assistant(request: Request) -> AssistantService:
 Assistant = Annotated[AssistantService, Depends(get_assistant)]
 
 
+def _check_budget(assistant: AssistantService, principal: Principal) -> None:
+    try:
+        assistant.check_budget(principal)
+    except BudgetExceededError as exc:
+        raise CodedHTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            code="budget_exceeded",
+            detail=str(exc),
+            headers={"Retry-After": str(exc.retry_after_seconds or 60)},
+        ) from exc
+
+
 def _acquire(request: Request, principal: Principal) -> Lease:
     limiter: UserRateLimiter = request.app.state.assistant_limiter
     try:
@@ -86,6 +100,7 @@ async def ask(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail=f"Question must be 1-{settings.assistant.max_question_chars} characters",
         )
+    _check_budget(assistant, principal)
     lease = _acquire(request, principal)
     events = assistant.ask(
         principal,
@@ -106,6 +121,7 @@ async def clarify(
     assistant: Assistant,
     stream: Stream = True,
 ) -> StreamingResponse | JSONResponse:
+    _check_budget(assistant, principal)
     lease = _acquire(request, principal)
     events = assistant.resume(principal, conversation_id, body, request_id=request_id_var.get())
     # Pull the first event now so "nothing to resume" is a clean 409 instead of a broken stream.
@@ -123,6 +139,12 @@ async def clarify(
         lease.release()
         raise
     return await _respond(_holding(lease, _prepend(first, events)), stream)
+
+
+@router.get("/usage")
+async def usage(principal: AssistantUser, assistant: Assistant) -> dict[str, Any]:
+    """The caller's token and cost usage today (UTC) and the configured limits."""
+    return assistant.usage(principal) or {}
 
 
 @router.get("/conversations/{conversation_id}")

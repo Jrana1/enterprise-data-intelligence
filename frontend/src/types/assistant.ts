@@ -117,3 +117,15 @@ export interface ClarificationResponse {
   departments?: Department[]
   question?: string
 }
+
+/** GET /api/v1/assistant/usage: today's (UTC) usage and the configured limits (null = none). */
+export interface AssistantUsage {
+  date: string
+  tokens: number
+  cost_usd: number
+  daily_tokens: number | null
+  daily_cost_usd: number | null
+  question_tokens: number | null
+  /** False when some model has no configured price, so cost_usd is incomplete. */
+  cost_complete: boolean
+}

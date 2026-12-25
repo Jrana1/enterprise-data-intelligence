@@ -25,6 +25,7 @@ from app.database.executor import (
     QueryExecutionError,
     ReadOnlySqlExecutor,
 )
+from app.guardrails.budget import BudgetGuard
 from app.guardrails.content_safety import PromptShield
 from app.guardrails.pii import PiiPolicy
 from app.observability.langsmith import build_tracing
@@ -121,7 +122,7 @@ async def assistant_lifespan(settings: Settings) -> AsyncIterator[AssistantServi
                 "groundedness_check": services.guardrails.guard_model is not None,
             },
         )
-        yield AssistantService(graph, services, tracing)
+        yield AssistantService(graph, services, tracing, BudgetGuard(settings.budget))
 
 
 def build_guardrails(settings: Settings, stack: AsyncExitStack) -> GuardrailServices:
