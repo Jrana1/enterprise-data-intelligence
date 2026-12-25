@@ -225,6 +225,9 @@ def run_metadata(
         "department_threshold": settings.assistant.department_threshold,
         "router_min_confidence": settings.router_model.min_confidence,
         "max_retrieval_attempts": settings.assistant.max_retrieval_attempts,
+        "multi_query": settings.assistant.multi_query,
+        "fused_top_k": settings.assistant.fused_top_k,
+        "guard_model": model(settings.guard_model),
     }
 
 

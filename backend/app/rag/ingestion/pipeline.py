@@ -7,7 +7,7 @@ from typing import Protocol
 from app.config import IngestionSettings
 from app.rag.ingestion.chunking import chunk_markdown, split_front_matter
 from app.rag.ingestion.extractors import ExtractionError, TextExtractor, validate_file
-from app.rag.models import Chunk, DocumentMetadata, chunk_id
+from app.rag.models import Chunk, DocumentMetadata, chunk_id, document_year
 
 
 class DocumentEmbedder(Protocol):
@@ -73,6 +73,8 @@ class IngestionPipeline:
                 required_permission=metadata.required_permission,
                 source_url=str(metadata.source_url) if metadata.source_url else None,
                 synthetic=metadata.synthetic,
+                year=document_year(metadata),
+                version=metadata.version,
             )
             for index, piece in enumerate(pieces)
         ]

@@ -21,7 +21,12 @@ from app.text_to_sql.toolbox import SqlToolbox
 
 class Retriever(Protocol):
     async def retrieve(
-        self, query: str, department: Department, principal: Principal
+        self,
+        query: str,
+        department: Department,
+        principal: Principal,
+        *,
+        since_year: int | None = None,
     ) -> Sequence[RetrievedChunk]: ...
 
 

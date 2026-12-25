@@ -130,7 +130,7 @@ async def test_runs_are_metered_and_the_daily_budget_blocks_new_questions() -> N
 
 
 class BudgetStoppedRetriever(StubRetriever):
-    async def retrieve(self, query: str, department: Department, principal: Any) -> Any:
+    async def retrieve(self, query: str, department: Department, principal: Any, **_: Any) -> Any:
         raise BudgetExceededError("the token budget for this question is used up")
 
 

@@ -331,6 +331,11 @@ class AssistantSettings(BaseModel):
     department_threshold: float = Field(default=0.7, ge=0.0, le=1.0)
     # Retrieval attempts per department agent (first search + query rewrites).
     max_retrieval_attempts: int = Field(default=2, ge=1, le=5)
+    # First search: the question plus (multi_query - 1) model-written variants, fused with RRF;
+    # 1 = the question only. Years in the question filter dated documents (undated stay).
+    multi_query: int = Field(default=3, ge=1, le=5)
+    # Passages kept after fusing the variant searches (they are graded by the RAG model).
+    fused_top_k: int = Field(default=8, ge=1, le=30)
     # Conversation turns kept in the prompt context.
     history_turns: int = Field(default=6, ge=0, le=50)
     recursion_limit: int = Field(default=40, ge=10, le=200)

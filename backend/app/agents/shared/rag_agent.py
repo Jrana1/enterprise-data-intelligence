@@ -48,6 +48,7 @@ from app.agents.shared.schemas import (
 from app.guardrails.input import screen_documents
 from app.observability.graph_tracing import traced_node
 from app.rag.models import RetrievedChunk
+from app.rag.retrieval.multi_query import multi_query_retrieve
 from app.security.permissions import Department
 
 _MARKER = re.compile(r"\[(\d{1,3})\]")
@@ -114,11 +115,37 @@ def build_department_agent(profile: DepartmentProfile) -> DepartmentAgentGraph:
         state: DepartmentAgentState, runtime: Runtime[AgentContext]
     ) -> dict[str, Any]:
         ctx = runtime.context
-        results = await ctx.services.retriever.retrieve(state["query"], department, ctx.principal)
-        results, removed = await _screen(results, state, ctx.services.guardrails)
+        services = ctx.services
+        writer = get_stream_writer()
+        queries = [state["query"]]
+        if state.get("attempts", 0) == 0:
+            expanded = await multi_query_retrieve(
+                services.retriever,
+                services.rag_model,
+                state["query"],
+                department,
+                profile.display_name,
+                ctx.principal,
+                queries=services.settings.multi_query,
+                top_k=services.settings.fused_top_k,
+            )
+            results, queries = expanded.chunks, expanded.queries
+            if len(queries) > 1 or expanded.since_year is not None:
+                writer(
+                    {
+                        "type": "query_expanded",
+                        "department": department.value,
+                        "queries": len(queries),
+                        "since_year": expanded.since_year,
+                    }
+                )
+        else:
+            results = list(
+                await services.retriever.retrieve(state["query"], department, ctx.principal)
+            )
+        results, removed = await _screen(results, state, services.guardrails)
         merged = _merge_chunks(state.get("chunks", []), results)
         attempts = state.get("attempts", 0) + 1
-        writer = get_stream_writer()
         if removed:
             writer(
                 {
@@ -140,7 +167,7 @@ def build_department_agent(profile: DepartmentProfile) -> DepartmentAgentGraph:
         return {
             "chunks": merged,
             "attempts": attempts,
-            "queries": [*state.get("queries", []), state["query"]],
+            "queries": [*state.get("queries", []), *queries],
             "withheld": [*state.get("withheld", []), *removed],
         }
 
