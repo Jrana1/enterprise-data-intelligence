@@ -32,6 +32,10 @@ class RefusalReason(StrEnum):
     NO_DEPARTMENT_ACCESS = "no_department_access"
     CLARIFICATION_UNRESOLVED = "clarification_unresolved"
     STEP_LIMIT = "step_limit"
+    # Input guardrails (app.guardrails.input.InputBlock).
+    PERSONAL_DATA = "personal_data"
+    PROMPT_ATTACK = "prompt_attack"
+    SAFETY_UNAVAILABLE = "safety_unavailable"
 
 
 class FinalAnswer(BaseModel):
@@ -75,6 +79,9 @@ class AssistantState(TypedDict, total=False):
     authorized_departments: list[Department]
     denied_departments: list[Department]
     refusal_reason: RefusalReason | None
+    # PII types that blocked the question (refusal text), notes from the guardrails of this turn.
+    blocked_pii: list[str]
+    guardrail_notes: list[str]
     department_results: Annotated[list[DepartmentResult], reset_or_extend]
     final: FinalAnswer | None
     remaining_steps: RemainingSteps

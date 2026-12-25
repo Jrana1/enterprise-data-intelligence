@@ -87,6 +87,14 @@ export type ProgressEvent =
   | { type: 'retrieval'; department: Department; attempt: number; results: number }
   | { type: 'query_rewritten'; department: Department }
   | { type: 'department_finished'; department: Department; status: string; capability?: 'SQL' }
+  | {
+      type: 'guardrail'
+      stage: 'input' | 'clarification' | 'documents'
+      action: 'blocked' | 'redacted' | 'removed'
+      types?: string[]
+      department?: Department
+      count?: number
+    }
 
 export interface StreamErrorEvent {
   code: string

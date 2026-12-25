@@ -27,7 +27,7 @@ from langgraph.runtime import Runtime
 from langgraph.types import RetryPolicy
 from pydantic import ValidationError
 
-from app.agents.shared.context import AgentContext
+from app.agents.shared.context import AgentContext, GuardrailServices
 from app.agents.shared.llm import visible_text
 from app.agents.shared.prompts import (
     DepartmentProfile,
@@ -45,6 +45,7 @@ from app.agents.shared.schemas import (
     Citation,
     DepartmentResult,
 )
+from app.guardrails.input import screen_documents
 from app.observability.graph_tracing import traced_node
 from app.rag.models import RetrievedChunk
 from app.security.permissions import Department
@@ -77,6 +78,8 @@ class DepartmentAgentState(DepartmentAgentInput, total=False):
     chunks: list[RetrievedChunk]
     relevant: list[RetrievedChunk]
     sufficient: bool
+    # Chunk IDs removed by Prompt Shields (not screened or used again).
+    withheld: list[str]
     department_results: list[DepartmentResult]
 
 
@@ -110,9 +113,21 @@ def build_department_agent(profile: DepartmentProfile) -> DepartmentAgentGraph:
     ) -> dict[str, Any]:
         ctx = runtime.context
         results = await ctx.services.retriever.retrieve(state["query"], department, ctx.principal)
+        results, removed = await _screen(results, state, ctx.services.guardrails)
         merged = _merge_chunks(state.get("chunks", []), results)
         attempts = state.get("attempts", 0) + 1
-        get_stream_writer()(
+        writer = get_stream_writer()
+        if removed:
+            writer(
+                {
+                    "type": "guardrail",
+                    "stage": "documents",
+                    "action": "removed",
+                    "department": department.value,
+                    "count": len(removed),
+                }
+            )
+        writer(
             {
                 "type": "retrieval",
                 "department": department.value,
@@ -124,6 +139,7 @@ def build_department_agent(profile: DepartmentProfile) -> DepartmentAgentGraph:
             "chunks": merged,
             "attempts": attempts,
             "queries": [*state.get("queries", []), state["query"]],
+            "withheld": [*state.get("withheld", []), *removed],
         }
 
     @traced_node(f"{department.value.lower()}.grade")
@@ -213,6 +229,9 @@ def build_department_agent(profile: DepartmentProfile) -> DepartmentAgentGraph:
             )
             text = visible_text(message.content)
             result = build_result(department, text, relevant, attempts, queries)
+        withheld = len(state.get("withheld", []))
+        if withheld:
+            result = result.model_copy(update={"withheld_passages": withheld})
         get_stream_writer()(
             {
                 "type": "department_finished",
@@ -333,6 +352,30 @@ def _citation(ref: str, item: RetrievedChunk) -> Citation:
         synthetic=chunk.synthetic,
         snippet=chunk.content[:400],
     )
+
+
+async def _screen(
+    results: Sequence[RetrievedChunk],
+    state: DepartmentAgentState,
+    guards: GuardrailServices,
+) -> tuple[list[RetrievedChunk], list[str]]:
+    """Removes passages with injected instructions before any model sees them.
+
+    Passages screened in an earlier attempt are not sent again. Without a verdict and with
+    fail-closed Prompt Shields, ContentSafetyError fails this department's search.
+    """
+    withheld = set(state.get("withheld", []))
+    screened = {c.chunk.chunk_id for c in state.get("chunks", [])}
+    kept = [r for r in results if r.chunk.chunk_id not in withheld]
+    fresh = [r for r in kept if r.chunk.chunk_id not in screened]
+    flags = await screen_documents([r.chunk.content for r in fresh], guards)
+    removed = [r.chunk.chunk_id for r, attack in zip(fresh, flags, strict=True) if attack]
+    if removed:
+        logger.warning(
+            "Prompt Shields removed retrieved passages",
+            extra={"chunk_ids": removed, "department": state["department"].value},
+        )
+    return [r for r in kept if r.chunk.chunk_id not in removed], removed
 
 
 def _merge_chunks(

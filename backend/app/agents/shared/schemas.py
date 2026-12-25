@@ -87,3 +87,5 @@ class DepartmentResult(BaseModel):
     retrieval_attempts: int = 0
     queries: list[str] = Field(default_factory=list)
     error_code: str | None = None
+    # Retrieved passages removed by Prompt Shields (injected instructions).
+    withheld_passages: int = Field(default=0, ge=0)

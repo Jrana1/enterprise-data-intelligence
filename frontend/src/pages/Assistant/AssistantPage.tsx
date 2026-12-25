@@ -247,6 +247,10 @@ function describe(event: ProgressEvent): string {
       return event.capability === 'SQL'
         ? `${DEPARTMENT_LABELS[event.department]}: data answer drafted`
         : `${DEPARTMENT_LABELS[event.department]}: answer drafted`
+    case 'guardrail':
+      if (event.action === 'blocked') return 'Safety check: the question was blocked'
+      if (event.action === 'redacted') return 'Safety check: personal data removed from the question'
+      return `${event.department ? DEPARTMENT_LABELS[event.department] : 'Documents'}: ${event.count ?? 0} passage${event.count === 1 ? '' : 's'} withheld by the safety check`
   }
 }
 

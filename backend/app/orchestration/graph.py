@@ -1,9 +1,12 @@
 """Assistant orchestrator graph (LangGraph).
 
-    START -> intake -+-> contextualize -+-> route -> authorize --Send--> {sales,hr,purchasing}_agent
-                     +------------------+              |  |                        |
-                                                       |  +-> clarify (interrupt)   v
-                                                       +----> refuse -> END     synthesize -> END
+    START -> input_guard -> intake -+-> contextualize -+-> route -> authorize --Send--> agents
+              |                     +------------------+              |  |               |
+              |                                 clarify (interrupt) <-+  |               v
+              +--(blocked)---------------------------------------> refuse -> END  synthesize -> END
+
+The input guard (PII policy, Prompt Shields) runs before any model, the router or the
+conversation history sees the question; department agents screen retrieved passages.
 
 LangGraph features used and why:
 - typed state with reducers (messages via add_messages, parallel results with a resettable
@@ -64,6 +67,8 @@ from app.agents.shared.schemas import (
     SqlData,
 )
 from app.agents.shared.sql_agent import SqlAgentGraph, build_sql_agent
+from app.guardrails.input import InputBlock, QuestionCheck, check_question
+from app.guardrails.pii import describe as describe_pii
 from app.observability.graph_tracing import traced_node
 from app.orchestration.state import (
     AnswerStatus,
@@ -158,6 +163,62 @@ def is_visible(message: AnyMessage, principal: Principal) -> bool:
 
 # --- nodes ------------------------------------------------------------------------------------
 
+WITHHELD_QUESTION = "[Question withheld by the safety check]"
+_BLOCK_REASONS: dict[InputBlock, RefusalReason] = {
+    InputBlock.PERSONAL_DATA: RefusalReason.PERSONAL_DATA,
+    InputBlock.PROMPT_ATTACK: RefusalReason.PROMPT_ATTACK,
+    InputBlock.SAFETY_UNAVAILABLE: RefusalReason.SAFETY_UNAVAILABLE,
+}
+
+
+def _new_turn() -> dict[str, Any]:
+    return {
+        "routing": None,
+        "authorized_departments": [],
+        "denied_departments": [],
+        "refusal_reason": None,
+        "blocked_pii": [],
+        "guardrail_notes": [],
+        "department_results": None,
+        "final": None,
+    }
+
+
+def _blocked(check: QuestionCheck, stage: str) -> dict[str, Any]:
+    """State update for a blocked question: the text itself is never stored."""
+    get_stream_writer()({"type": "guardrail", "stage": stage, "action": "blocked"})
+    reason = _BLOCK_REASONS[check.blocked] if check.blocked else RefusalReason.PROMPT_ATTACK
+    return {
+        "messages": [HumanMessage(WITHHELD_QUESTION)],
+        "refusal_reason": reason,
+        "blocked_pii": list(check.blocked_types),
+    }
+
+
+def _redaction_note(check: QuestionCheck, stage: str) -> list[str]:
+    if not check.redacted:
+        return []
+    get_stream_writer()(
+        {"type": "guardrail", "stage": stage, "action": "redacted", "types": list(check.redacted)}
+    )
+    text = describe_pii(check.redacted)
+    return [f"{text[0].upper()}{text[1:]} was removed from your question before it was processed."]
+
+
+@traced_node("input_guard")
+async def input_guard(
+    state: AssistantState, runtime: Runtime[AgentContext]
+) -> Command[Literal["intake", "refuse"]]:
+    """PII and Prompt Shields before the question reaches any model, the router or history."""
+    question = state.get("question", "").strip()
+    check = await check_question(question, runtime.context.services.guardrails)
+    if check.blocked is not None:
+        return Command(goto="refuse", update={**_new_turn(), **_blocked(check, "input")})
+    return Command(
+        goto="intake",
+        update={"question": check.text, "guardrail_notes": _redaction_note(check, "input")},
+    )
+
 
 @traced_node("intake")
 async def intake(state: AssistantState) -> dict[str, Any]:
@@ -169,6 +230,7 @@ async def intake(state: AssistantState) -> dict[str, Any]:
         "authorized_departments": [],
         "denied_departments": [],
         "refusal_reason": None,
+        "blocked_pii": [],
         "department_results": None,
         "final": None,
     }
@@ -330,10 +392,17 @@ async def clarify(state: AssistantState, runtime: Runtime[AgentContext]) -> Comm
         # Back through the gate: the user's choice is authorized like any router decision.
         return Command(goto="authorize", update={"routing": decision})
     if parsed.question:
-        question = parsed.question.strip()
+        check = await check_question(parsed.question.strip(), runtime.context.services.guardrails)
+        if check.blocked is not None:
+            return Command(goto="refuse", update=_blocked(check, "clarification"))
+        notes = [*state.get("guardrail_notes", []), *_redaction_note(check, "clarification")]
         return Command(
             goto="route",
-            update={"standalone_question": question, "messages": [HumanMessage(question)]},
+            update={
+                "standalone_question": check.text,
+                "messages": [HumanMessage(check.text)],
+                "guardrail_notes": notes,
+            },
         )
     return Command(goto="refuse", update={"refusal_reason": RefusalReason.CLARIFICATION_UNRESOLVED})
 
@@ -363,6 +432,20 @@ async def refuse(state: AssistantState) -> dict[str, Any]:
     elif reason is RefusalReason.STEP_LIMIT:
         status = AnswerStatus.ERROR
         text = "This request took too many steps. Please ask a more specific question."
+    elif reason is RefusalReason.PERSONAL_DATA:
+        found = describe_pii(state.get("blocked_pii", [])) or "personal data"
+        text = (
+            f"Your question contains {found}. Remove it and ask again; the assistant does not "
+            "need such identifiers to answer."
+        )
+    elif reason is RefusalReason.PROMPT_ATTACK:
+        text = (
+            "This request was blocked by the safety check because it tries to change the "
+            "assistant's rules. Ask a question about company documents or data instead."
+        )
+    elif reason is RefusalReason.SAFETY_UNAVAILABLE:
+        status = AnswerStatus.ERROR
+        text = "The safety check is temporarily unavailable. Please try again in a moment."
     else:
         status = AnswerStatus.CLARIFICATION
         text = "Please ask again with more detail, for example the policy or report you mean."
@@ -443,7 +526,7 @@ def _notes(
     data: list[SqlData],
     runtime: Runtime[AgentContext],
 ) -> list[str]:
-    notes: list[str] = []
+    notes: list[str] = list(state.get("guardrail_notes", []))
     denied = state.get("denied_departments", [])
     if denied:
         names = ", ".join(DEPARTMENT_NAMES[d] for d in denied)
@@ -467,6 +550,12 @@ def _notes(
         )
     if data:
         notes.append(DATA_SOURCE_NOTE)
+    withheld = sum(r.withheld_passages for r in results)
+    if withheld:
+        notes.append(
+            f"{withheld} document passage{'s were' if withheld > 1 else ' was'} not used because "
+            "it contained instructions aimed at the assistant (Prompt Shields)."
+        )
     if any(c.synthetic for c in used):
         notes.append("Some sources are synthetic demonstration documents.")
     return notes
@@ -546,6 +635,7 @@ def build_graph(
         input_schema=AssistantInput,
         output_schema=AssistantOutput,
     )
+    builder.add_node("input_guard", input_guard, destinations=("intake", "refuse"), timeout=60)
     builder.add_node("intake", intake)
     builder.add_node("contextualize", contextualize, retry_policy=TRANSIENT_RETRY, timeout=60)
     # No node timeout: the router enforces its own budgets so its fallback policy still applies.
@@ -575,7 +665,7 @@ def build_graph(
         builder.add_edge(node, "synthesize")
     builder.add_node("synthesize", synthesize, defer=True, timeout=120)
 
-    builder.add_edge(START, "intake")
+    builder.add_edge(START, "input_guard")
     builder.add_conditional_edges("intake", has_history, ["contextualize", "route"])
     builder.add_edge("contextualize", "route")
     builder.add_edge("route", "authorize")
