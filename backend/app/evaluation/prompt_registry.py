@@ -30,9 +30,11 @@ from app.agents.shared.prompts import (
     rewrite_system,
 )
 from app.agents.shared.sql_prompts import SQL_RULES, tool_definitions
-from app.config import get_settings
+from app.config import AssistantSettings, get_settings
 from app.evaluation.langsmith_sync import git_commit
+from app.guardrails.output import GROUNDEDNESS_SYSTEM
 from app.observability.langsmith import build_tracing
+from app.rag.retrieval.multi_query import VARIANTS_SYSTEM
 
 logger = logging.getLogger(__name__)
 
@@ -59,7 +61,14 @@ def prompt_texts() -> dict[str, tuple[str, str]]:
             f"{SQL_RULES}\n\nTools:\n{json.dumps(tool_definitions(), indent=2)}",
             "{{task}}",
         ),
+        # Output guardrail: groundedness check by the guard model.
+        "edi-groundedness": (
+            GROUNDEDNESS_SYSTEM,
+            "Question: {{question}}\n\nSources:\n{{sources}}\n\nAnswer to check:\n{{answer}}",
+        ),
     }
+    # Variant count as rendered with the default EDI_ASSISTANT__MULTI_QUERY.
+    variants = AssistantSettings().multi_query - 1
     for profile in (SALES_PROFILE, HR_PROFILE, PURCHASING_PROFILE):
         name = profile.department.value.lower()
         prompts[f"edi-{name}-grade"] = (grade_system(profile), DOCUMENTS)
@@ -68,6 +77,10 @@ def prompt_texts() -> dict[str, tuple[str, str]]:
             "{{task}}\nQueries already tried:\n{{queries}}",
         )
         prompts[f"edi-{name}-answer"] = (answer_system(profile), DOCUMENTS)
+        prompts[f"edi-{name}-query-variants"] = (
+            VARIANTS_SYSTEM.format(department=profile.display_name, count=variants),
+            "Question: {{question}}",
+        )
     return prompts
 
 
