@@ -11,13 +11,14 @@ locals {
 }
 
 resource "azurerm_cognitive_account" "content_safety" {
-  name                          = local.content_safety_name
-  resource_group_name           = azurerm_resource_group.main.name
-  location                      = local.content_safety_location
-  kind                          = "ContentSafety"
-  sku_name                      = var.content_safety_sku
-  custom_subdomain_name         = local.content_safety_name
-  local_auth_enabled            = true
+  name                  = local.content_safety_name
+  resource_group_name   = azurerm_resource_group.main.name
+  location              = local.content_safety_location
+  kind                  = "ContentSafety"
+  sku_name              = var.content_safety_sku
+  custom_subdomain_name = local.content_safety_name
+  # Keys only for local development; staging/production use the managed identity.
+  local_auth_enabled            = var.content_safety_local_auth
   public_network_access_enabled = true
   tags                          = local.tags
 }

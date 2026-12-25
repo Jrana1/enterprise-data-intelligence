@@ -258,6 +258,10 @@ def build_department_agent(profile: DepartmentProfile) -> DepartmentAgentGraph:
             )
             text = visible_text(message.content)
             result = build_result(department, text, relevant, attempts, queries)
+            passages = {c.chunk.chunk_id: c.chunk.content for c in relevant}
+            runtime.context.evidence.update(
+                {c.ref: passages[c.chunk_id] for c in result.citations if c.chunk_id in passages}
+            )
         withheld = len(state.get("withheld", []))
         if withheld:
             result = result.model_copy(update={"withheld_passages": withheld})
@@ -312,14 +316,12 @@ def build_result(
 
     answer = _MARKER.sub(replace, text).strip()
     citations = [_citation(f"{prefix}{n}", chunks[n - 1]) for n in used]
-    evidence = {f"{prefix}{n}": chunks[n - 1].chunk.content for n in used}
     status = AgentStatus.ANSWERED if citations else AgentStatus.INSUFFICIENT_EVIDENCE
     return DepartmentResult(
         department=department,
         status=status,
         answer=answer,
         citations=citations,
-        evidence=evidence,
         retrieval_attempts=attempts,
         queries=queries,
     )
@@ -405,7 +407,8 @@ async def _screen(
     screened = {c.chunk.chunk_id for c in state.get("chunks", [])}
     kept = [r for r in results if r.chunk.chunk_id not in withheld]
     fresh = [r for r in kept if r.chunk.chunk_id not in screened]
-    flags = await screen_documents([r.chunk.content for r in fresh], guards)
+    # Section headings reach the prompt too and come from document content.
+    flags = await screen_documents([f"{r.chunk.section}\n{r.chunk.content}" for r in fresh], guards)
     removed = [r.chunk.chunk_id for r, attack in zip(fresh, flags, strict=True) if attack]
     if removed:
         logger.warning(

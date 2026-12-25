@@ -19,6 +19,7 @@ from typing import Any
 
 import httpx
 from azure.core.credentials_async import AsyncTokenCredential
+from azure.core.exceptions import AzureError
 from azure.identity.aio import DefaultAzureCredential
 
 from app.config import ContentSafetySettings
@@ -109,12 +110,16 @@ class PromptShield:
     async def shield(self, user_prompt: str | None, documents: Sequence[str] = ()) -> ShieldResult:
         """Analyzes the user prompt and/or documents; raises ContentSafetyError without verdict."""
         batches = plan_batches(documents)
-        prompt = (user_prompt or "")[:MAX_PROMPT_CHARS]
+        prompt = user_prompt or ""
+        # Long prompts are screened in parts; the first part travels with the first batch.
+        parts = [
+            prompt[start : start + MAX_PROMPT_CHARS]
+            for start in range(0, len(prompt), MAX_PROMPT_CHARS)
+            if prompt.strip()
+        ]
         requests: list[tuple[str, list[tuple[int, str]]]] = []
-        if prompt.strip():
-            # The prompt travels with the first document batch (or alone).
-            requests.append((prompt, batches[0] if batches else []))
-            batches = batches[1:]
+        for part in parts:
+            requests.append((part, batches.pop(0) if batches else []))
         requests.extend(("", batch) for batch in batches)
         if not requests:
             return ShieldResult(document_attacks=tuple(False for _ in documents))
@@ -146,10 +151,14 @@ class PromptShield:
         for attempt in range(attempts):
             last = attempt + 1 == attempts
             try:
+                headers = await self._headers()
+            except (AzureError, ValueError) as exc:  # managed identity token
+                raise ContentSafetyError(
+                    f"no Content Safety credential ({type(exc).__name__})"
+                ) from exc
+            try:
                 async with self._limit:
-                    response = await self._client.post(
-                        self._url, json=body, headers=await self._headers()
-                    )
+                    response = await self._client.post(self._url, json=body, headers=headers)
             except httpx.HTTPError as exc:
                 if not last:
                     await asyncio.sleep(_backoff(attempt, None))
@@ -163,7 +172,10 @@ class PromptShield:
             if response.status_code != 200:
                 # Error bodies may echo the input text; only the status is reported.
                 raise ContentSafetyError(f"Prompt Shields returned HTTP {response.status_code}")
-            payload = response.json()
+            try:
+                payload = response.json()
+            except ValueError as exc:  # e.g. an HTML page from a proxy
+                raise ContentSafetyError("unexpected Prompt Shields response") from exc
             if not isinstance(payload, dict):
                 raise ContentSafetyError("unexpected Prompt Shields response")
             return payload

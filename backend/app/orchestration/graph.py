@@ -216,14 +216,36 @@ def _redaction_note(check: QuestionCheck, stage: str) -> list[str]:
 async def input_guard(
     state: AssistantState, runtime: Runtime[AgentContext]
 ) -> Command[Literal["intake", "refuse"]]:
-    """PII and Prompt Shields before the question reaches any model, the router or history."""
-    question = state.get("question", "").strip()
-    check = await check_question(question, runtime.context.services.guardrails)
+    """PII and Prompt Shields before the question reaches any model, the router or history.
+
+    AssistantService screens questions before the graph (``screened``); direct graph callers
+    (evaluation) are checked here.
+    """
+    if state.get("screened"):
+        block = state.get("input_block")
+        check = QuestionCheck(
+            text=state.get("question", ""),
+            redacted=tuple(state.get("redacted_pii", [])),
+            blocked=InputBlock(block) if block else None,
+            blocked_types=tuple(state.get("blocked_pii", [])),
+        )
+    else:
+        question = state.get("question", "").strip()
+        check = await check_question(question, runtime.context.services.guardrails)
+    # The verdict is per turn: the next direct invocation must be checked again.
+    reset: dict[str, Any] = {"screened": False, "input_block": None, "redacted_pii": []}
     if check.blocked is not None:
-        return Command(goto="refuse", update={**_new_turn(), **_blocked(check, "input")})
+        return Command(
+            goto="refuse",
+            update={**_new_turn(), **reset, **_blocked(check, "input"), "question": ""},
+        )
     return Command(
         goto="intake",
-        update={"question": check.text, "guardrail_notes": _redaction_note(check, "input")},
+        update={
+            **reset,
+            "question": check.text,
+            "guardrail_notes": _redaction_note(check, "input"),
+        },
     )
 
 
@@ -259,12 +281,16 @@ async def contextualize(state: AssistantState, runtime: Runtime[AgentContext]) -
         return {"standalone_question": state["standalone_question"]}
     transcript = "\n".join(f"{_role(m)}: {_text(m)[:1500]}" for m in history)
     model = services.answer_model.with_structured_output(StandaloneQuestion)
-    raw = await model.ainvoke(
-        [
-            SystemMessage(CONTEXTUALIZE_SYSTEM),
-            HumanMessage(f"Conversation:\n{transcript}\n\nLatest message: {state['question']}"),
-        ]
-    )
+    try:
+        raw = await model.ainvoke(
+            [
+                SystemMessage(CONTEXTUALIZE_SYSTEM),
+                HumanMessage(f"Conversation:\n{transcript}\n\nLatest message: {state['question']}"),
+            ]
+        )
+    except BudgetExceededError:
+        # No tokens left: the question as asked; departments then report the budget stop.
+        return {"standalone_question": state["standalone_question"]}
     result = raw if isinstance(raw, StandaloneQuestion) else StandaloneQuestion.model_validate(raw)
     return {"standalone_question": result.question.strip()}
 
@@ -377,6 +403,14 @@ async def clarify(state: AssistantState, runtime: Runtime[AgentContext]) -> Comm
             "suggested": [d.value for d in suggested],
         }
     )
+    screened = isinstance(response, dict) and bool(response.get("screened"))
+    if screened and response.get("input_block"):
+        blocked = QuestionCheck(
+            text="",
+            blocked=InputBlock(response["input_block"]),
+            blocked_types=tuple(response.get("blocked_pii") or ()),
+        )
+        return Command(goto="refuse", update=_blocked(blocked, "clarification"))
     try:
         parsed = ClarificationResponse.model_validate(response)
     except ValidationError:
@@ -399,7 +433,15 @@ async def clarify(state: AssistantState, runtime: Runtime[AgentContext]) -> Comm
         # Back through the gate: the user's choice is authorized like any router decision.
         return Command(goto="authorize", update={"routing": decision})
     if parsed.question:
-        check = await check_question(parsed.question.strip(), runtime.context.services.guardrails)
+        if screened:
+            check = QuestionCheck(
+                text=parsed.question.strip(),
+                redacted=tuple(response.get("redacted_pii") or ()),
+            )
+        else:
+            check = await check_question(
+                parsed.question.strip(), runtime.context.services.guardrails
+            )
         if check.blocked is not None:
             return Command(goto="refuse", update=_blocked(check, "clarification"))
         notes = [*state.get("guardrail_notes", []), *_redaction_note(check, "clarification")]
@@ -529,12 +571,9 @@ async def output_guard(state: AssistantState, runtime: Runtime[AgentContext]) ->
         final.citations or final.data
     )
     if guards.guard_model is not None and checkable:
-        evidence = {
-            k: v for r in state.get("department_results", []) for k, v in r.evidence.items()
-        }
         sources = format_sources(
             final.citations,
-            evidence,
+            runtime.context.evidence,
             final.data,
             max_chars=guards.groundedness_max_source_chars,
         )
@@ -542,9 +581,17 @@ async def output_guard(state: AssistantState, runtime: Runtime[AgentContext]) ->
             verdict = await check_groundedness(
                 guards.guard_model, state.get("standalone_question", ""), final.answer, sources
             )
-        except Exception as exc:  # the answer is still shown, with a visible note
+        except Exception as exc:
             logger.warning("Groundedness check failed", extra={"error": type(exc).__name__})
-            notes.append("The automatic fact check was not available for this answer.")
+            if guards.groundedness_action == "withhold":
+                # Fail closed: an unchecked answer is not shown in withhold mode.
+                update |= {
+                    "status": AnswerStatus.INSUFFICIENT_EVIDENCE,
+                    "answer": WITHHELD_ANSWER,
+                    "citations": [],
+                }
+            else:
+                notes.append("The automatic fact check was not available for this answer.")
         else:
             update["grounded"] = verdict.grounded
             writer(

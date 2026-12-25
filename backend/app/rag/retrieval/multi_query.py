@@ -27,6 +27,12 @@ logger = logging.getLogger(__name__)
 
 RRF_K = 60
 _YEAR = re.compile(r"(?<!\d)(19[89]\d|20\d{2})(?!\d)")
+# "before 2021", "until 2019", "prior to 2020", "pre-2015": the answer lies in older documents.
+_UNTIL = re.compile(
+    r"\b(?:before|until|till|prior\s+to|up\s+to|earlier\s+than|through|pre)\W{0,3}"
+    r"(?:the\s+)?(?:end\s+of\s+|year\s+|fiscal\s+(?:year\s+)?|fy\s*)?$",
+    re.IGNORECASE,
+)
 _MAX_QUERY_CHARS = 300
 
 VARIANTS_SYSTEM = (
@@ -52,8 +58,15 @@ class MultiQueryResult:
 
 
 def extract_since_year(question: str) -> int | None:
-    """The earliest year (1980-2099) mentioned in the question, if any."""
-    years = [int(y) for y in _YEAR.findall(question)]
+    """The earliest year (1980-2099) mentioned in the question, if any.
+
+    None when a year is an upper bound ("before 2021"): older documents must stay searchable.
+    """
+    years: list[int] = []
+    for match in _YEAR.finditer(question):
+        if _UNTIL.search(question[max(0, match.start() - 30) : match.start()]):
+            return None
+        years.append(int(match.group(1)))
     return min(years) if years else None
 
 

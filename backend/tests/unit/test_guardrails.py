@@ -420,3 +420,67 @@ async def test_failing_groundedness_check_keeps_the_answer_with_a_note() -> None
     assert final["status"] == "answered"
     assert final["grounded"] is None
     assert "The automatic fact check was not available for this answer." in final["notes"]
+
+
+# --- review fixes: nothing raw in checkpoints, withhold mode, client errors -------------------
+
+
+def stored_bytes(service: AssistantService) -> bytes:
+    """Every value the checkpointer holds (states, blobs, pending writes), as bytes."""
+    saver = service.graph.checkpointer
+    found: list[bytes] = []
+
+    def walk(value: Any) -> None:
+        if isinstance(value, bytes | bytearray):
+            found.append(bytes(value))
+        elif isinstance(value, str):
+            found.append(value.encode())
+        elif isinstance(value, dict):
+            for key, item in value.items():
+                walk(key)
+                walk(item)
+        elif isinstance(value, list | tuple | set):
+            for item in value:
+                walk(item)
+
+    for name in ("storage", "writes", "blobs"):
+        walk(getattr(saver, name))
+    return b"\n".join(found)
+
+
+async def test_raw_pii_and_blocked_questions_never_reach_the_checkpoints() -> None:
+    router = StubRouter(set(), Capability.CLARIFICATION)
+    service, _, _ = guarded_service(router, StubShield())
+    principal = PRINCIPALS["hr"]
+
+    await collect(service.ask(principal, "c1", "Pay DE89 3704 0044 0532 0130 00"))
+    await collect(service.ask(principal, "c2", "Leave? Reply to jane.doe@example.com"))
+    await collect(
+        service.resume(
+            principal, "c2", ClarificationResponse(question="Use DE89 3704 0044 0532 0130 00")
+        )
+    )
+
+    stored = stored_bytes(service)
+    assert b"DE89" not in stored
+    assert b"jane.doe" not in stored
+    assert b"REDACTED_EMAIL" in stored  # the redacted question was stored
+
+
+async def test_withhold_mode_streams_no_answer_text_and_withholds_unchecked_answers() -> None:
+    def broken(schema: type[BaseModel], messages: list[BaseMessage]) -> BaseModel:
+        raise RuntimeError("guard model down")
+
+    service, _, _ = guarded_service(
+        StubRouter({Department.HR}),
+        None,
+        guard_model=make_model(broken),
+        groundedness_action="withhold",
+    )
+
+    events = await collect(service.ask(PRINCIPALS["hr"], "c1", "Leave rules?"))
+
+    assert not [e for e in events if e["event"] == "token"]
+    final = final_of(events)
+    assert final["status"] == "insufficient_evidence"
+    assert final["answer"] == WITHHELD_ANSWER

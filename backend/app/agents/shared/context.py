@@ -81,3 +81,6 @@ class AgentContext:
     principal: Principal
     services: AgentServices
     request_id: str | None = None
+    # Full text of cited passages by citation ref, for the groundedness check of this run.
+    # Lives only in the run's context, never in the checkpointed graph state.
+    evidence: dict[str, str] = field(default_factory=dict)

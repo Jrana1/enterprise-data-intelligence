@@ -58,7 +58,8 @@ added.
 Guardrails use Azure AI Content Safety (`cs-edi-dev-<suffix>`, `content_safety_sku`: `F0`,
 `content_safety_location` defaults to `location`; Poland Central offers Prompt Shields) from
 `content_safety.tf`; the backend calls it with its managed identity (*Cognitive Services User*,
-`EDI_CONTENT_SAFETY__ENDPOINT` set by `apps.tf`). The groundedness check needs the
+`EDI_CONTENT_SAFETY__ENDPOINT` set by `apps.tf`). Key authentication stays on for local development
+(`content_safety_local_auth`, default `true`); set it to `false` for staging/production. The groundedness check needs the
 `EDI_GUARD_MODEL__*` settings, which are not yet set on the container app (the check stays off
 there until they are).
 Not yet deployed: Key Vault, private networking, Application Insights, PostgreSQL.
