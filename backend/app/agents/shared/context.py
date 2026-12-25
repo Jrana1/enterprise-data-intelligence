@@ -6,7 +6,7 @@ credentials and clients are never persisted, and the principal cannot be altered
 
 from collections.abc import Sequence
 from dataclasses import dataclass, field
-from typing import Protocol
+from typing import Literal, Protocol
 
 from langchain_core.language_models.chat_models import BaseChatModel
 
@@ -46,13 +46,18 @@ class Shield(Protocol):
 
 @dataclass(frozen=True)
 class GuardrailServices:
-    """Input guardrails; the default checks nothing (tests, assistant without guardrails)."""
+    """Input and output guardrails; the default checks nothing (tests, no configuration)."""
 
     input_pii: PiiPolicy = field(default_factory=lambda: PiiPolicy({}))
     # None = Prompt Shields not configured.
     shield: Shield | None = None
     shield_questions: bool = True
     shield_documents: bool = True
+    output_pii: PiiPolicy = field(default_factory=lambda: PiiPolicy({}))
+    # None = no groundedness check (EDI_GUARD_MODEL__* not configured or disabled).
+    guard_model: BaseChatModel | None = None
+    groundedness_action: Literal["annotate", "withhold"] = "annotate"
+    groundedness_max_source_chars: int = 40_000
 
 
 @dataclass(frozen=True)

@@ -68,6 +68,7 @@ from app.agents.shared.schemas import (
 )
 from app.agents.shared.sql_agent import SqlAgentGraph, build_sql_agent
 from app.guardrails.input import InputBlock, QuestionCheck, check_question
+from app.guardrails.output import check_groundedness, format_sources, mask_citation, mask_data
 from app.guardrails.pii import describe as describe_pii
 from app.observability.graph_tracing import traced_node
 from app.orchestration.state import (
@@ -495,8 +496,104 @@ async def synthesize(state: AssistantState, runtime: Runtime[AgentContext]) -> d
         notes=_notes(state, results, used, routing, data, runtime),
         router_source=routing.router_source if routing else None,
     )
+    # The answer is stored in the history by the output guard, after masking.
+    return {"final": final}
+
+
+WITHHELD_ANSWER = (
+    "An answer was drafted, but the automatic fact check could not confirm it against the "
+    "sources, so it is not shown. Try rephrasing the question or ask about a specific document."
+)
+
+
+@traced_node("output_guard")
+async def output_guard(state: AssistantState, runtime: Runtime[AgentContext]) -> dict[str, Any]:
+    """Groundedness check against the cited sources, then PII masking, then the history.
+
+    Also drops the department results (with full passage text) from the conversation state.
+    """
+    final = state.get("final")
+    if final is None:
+        return {"department_results": None}
+    guards = runtime.context.services.guardrails
+    writer = get_stream_writer()
+    update: dict[str, Any] = {}
+    notes = list(final.notes)
+    checkable = final.status in {AnswerStatus.ANSWERED, AnswerStatus.PARTIAL} and bool(
+        final.citations or final.data
+    )
+    if guards.guard_model is not None and checkable:
+        evidence = {
+            k: v for r in state.get("department_results", []) for k, v in r.evidence.items()
+        }
+        sources = format_sources(
+            final.citations,
+            evidence,
+            final.data,
+            max_chars=guards.groundedness_max_source_chars,
+        )
+        try:
+            verdict = await check_groundedness(
+                guards.guard_model, state.get("standalone_question", ""), final.answer, sources
+            )
+        except Exception as exc:  # the answer is still shown, with a visible note
+            logger.warning("Groundedness check failed", extra={"error": type(exc).__name__})
+            notes.append("The automatic fact check was not available for this answer.")
+        else:
+            update["grounded"] = verdict.grounded
+            writer(
+                {
+                    "type": "guardrail",
+                    "stage": "output",
+                    "action": "checked",
+                    "grounded": verdict.grounded,
+                }
+            )
+            if not verdict.grounded and guards.groundedness_action == "withhold":
+                update |= {
+                    "status": AnswerStatus.INSUFFICIENT_EVIDENCE,
+                    "answer": WITHHELD_ANSWER,
+                    "citations": [],
+                }
+            elif not verdict.grounded:
+                claims = "; ".join(
+                    f'"{c.strip()}"' for c in verdict.unsupported_claims if c.strip()
+                )
+                notes.append(
+                    "Automatic fact check: some statements could not be verified in the sources"
+                    + (f" ({claims})" if claims else "")
+                    + ". Check them against the sources before relying on them."
+                )
+
+    policy = guards.output_pii
+    answer = policy.apply(update.get("answer", final.answer))
+    masked_notes = [policy.apply(n).text for n in notes]
+    citations = [mask_citation(c, policy) for c in update.get("citations", final.citations)]
+    data = [mask_data(d, policy) for d in final.data]
+    if answer.found or citations != final.citations or data != final.data:
+        writer(
+            {
+                "type": "guardrail",
+                "stage": "output",
+                "action": "masked",
+                "types": list(answer.found),
+            }
+        )
+    guarded = final.model_copy(
+        update={
+            **update,
+            "answer": answer.text,
+            "notes": masked_notes,
+            "citations": citations,
+            "data": data,
+        }
+    )
     permissions = [d.required_permission for d in data if d.required_permission is not None]
-    return {"final": final, "messages": [answer_message(text, departments, permissions)]}
+    return {
+        "final": guarded,
+        "messages": [answer_message(guarded.answer, guarded.departments, permissions)],
+        "department_results": None,
+    }
 
 
 async def _combine(results: list[DepartmentResult], runtime: Runtime[AgentContext]) -> str:
@@ -664,11 +761,13 @@ def build_graph(
         )
         builder.add_edge(node, "synthesize")
     builder.add_node("synthesize", synthesize, defer=True, timeout=120)
+    builder.add_node("output_guard", output_guard, timeout=120)
 
     builder.add_edge(START, "input_guard")
     builder.add_conditional_edges("intake", has_history, ["contextualize", "route"])
     builder.add_edge("contextualize", "route")
     builder.add_edge("route", "authorize")
     builder.add_edge("refuse", END)
-    builder.add_edge("synthesize", END)
+    builder.add_edge("synthesize", "output_guard")
+    builder.add_edge("output_guard", END)
     return builder.compile(checkpointer=checkpointer, store=store, name="edi_assistant")

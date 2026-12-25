@@ -182,6 +182,11 @@ function TurnView({
               >
                 {STATUS_STYLES[turn.answer.status].label}
               </span>
+              {turn.answer.grounded === false && (
+                <span className="rounded-full border border-amber-200 bg-amber-50 px-2.5 py-0.5 font-medium text-amber-800">
+                  Not fully verified
+                </span>
+              )}
               {turn.answer.departments.map((d) => (
                 <span key={d} className="rounded-full bg-slate-100 px-2.5 py-0.5 text-slate-700">
                   {DEPARTMENT_LABELS[d]}
@@ -250,6 +255,11 @@ function describe(event: ProgressEvent): string {
     case 'guardrail':
       if (event.action === 'blocked') return 'Safety check: the question was blocked'
       if (event.action === 'redacted') return 'Safety check: personal data removed from the question'
+      if (event.action === 'checked')
+        return event.grounded
+          ? 'Fact check: the answer is supported by its sources'
+          : 'Fact check: some statements could not be verified'
+      if (event.action === 'masked') return 'Safety check: personal data masked in the answer'
       return `${event.department ? DEPARTMENT_LABELS[event.department] : 'Documents'}: ${event.count ?? 0} passage${event.count === 1 ? '' : 's'} withheld by the safety check`
   }
 }

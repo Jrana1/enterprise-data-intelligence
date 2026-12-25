@@ -283,12 +283,14 @@ def build_result(
 
     answer = _MARKER.sub(replace, text).strip()
     citations = [_citation(f"{prefix}{n}", chunks[n - 1]) for n in used]
+    evidence = {f"{prefix}{n}": chunks[n - 1].chunk.content for n in used}
     status = AgentStatus.ANSWERED if citations else AgentStatus.INSUFFICIENT_EVIDENCE
     return DepartmentResult(
         department=department,
         status=status,
         answer=answer,
         citations=citations,
+        evidence=evidence,
         retrieval_attempts=attempts,
         queries=queries,
     )

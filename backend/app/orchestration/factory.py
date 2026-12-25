@@ -118,6 +118,7 @@ async def assistant_lifespan(settings: Settings) -> AsyncIterator[AssistantServi
                 "router_fallback": settings.router_model.fallback.value,
                 "text_to_sql": services.sql is not None,
                 "prompt_shields": services.guardrails.shield is not None,
+                "groundedness_check": services.guardrails.guard_model is not None,
             },
         )
         yield AssistantService(graph, services, tracing)
@@ -132,11 +133,21 @@ def build_guardrails(settings: Settings, stack: AsyncExitStack) -> GuardrailServ
         stack.push_async_callback(shield.aclose)
     else:
         logger.warning("Prompt Shields disabled: EDI_CONTENT_SAFETY__ENDPOINT is not set")
+    guard_model: BaseChatModel | None = None
+    if guards.groundedness:
+        try:
+            guard_model = build_chat_model(settings.guard_model, "guard")
+        except ModelNotConfiguredError as exc:
+            logger.warning("Groundedness check disabled: %s", exc)
     return GuardrailServices(
         input_pii=PiiPolicy(guards.input_pii),
         shield=shield,
         shield_questions=guards.shield_questions,
         shield_documents=guards.shield_documents,
+        output_pii=PiiPolicy(guards.output_pii),
+        guard_model=guard_model,
+        groundedness_action=guards.groundedness_action,
+        groundedness_max_source_chars=guards.groundedness_max_source_chars,
     )
 
 
