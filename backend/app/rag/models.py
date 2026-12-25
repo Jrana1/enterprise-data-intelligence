@@ -25,6 +25,9 @@ class DocumentMetadata(BaseModel):
     licence: str | None = None
     synthetic: bool = False
     version: str = "1"
+    # Year the document refers to (filing, publication or contract date); None = not dated.
+    # Derived from the title/file name when not given (see document_year).
+    year: int | None = Field(default=None, ge=1900, le=2100)
 
     @model_validator(mode="after")
     def _permission_matches_department(self) -> Self:
@@ -54,6 +57,8 @@ class Chunk(BaseModel):
     required_permission: Permission
     source_url: str | None = None
     synthetic: bool = False
+    year: int | None = None
+    version: str = "1"
 
 
 class RetrievedChunk(BaseModel):
@@ -62,6 +67,23 @@ class RetrievedChunk(BaseModel):
     chunk: Chunk
     score: float
     reranker_score: float | None = None
+
+
+# "filed 2025-03-27" (SEC filings) or "_20190822_" (CUAD contract file names).
+_ISO_DATE = re.compile(r"(?<!\d)((?:19|20)\d{2})-[01]\d-[0-3]\d(?!\d)")
+_COMPACT_DATE = re.compile(r"(?<![0-9])((?:19|20)\d{2})[01]\d[0-3]\d(?![0-9])")
+
+
+def document_year(metadata: DocumentMetadata) -> int | None:
+    """The explicit year, else the first date in the title or file name."""
+    if metadata.year is not None:
+        return metadata.year
+    for text in (metadata.title, metadata.file):
+        for pattern in (_ISO_DATE, _COMPACT_DATE):
+            match = pattern.search(text)
+            if match:
+                return int(match.group(1))
+    return None
 
 
 def chunk_id(document_id: str, version: str, index: int) -> str:

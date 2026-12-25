@@ -88,6 +88,7 @@ export type ProgressEvent =
     }
   | { type: 'retrieval'; department: Department; attempt: number; results: number }
   | { type: 'query_rewritten'; department: Department }
+  | { type: 'query_expanded'; department: Department; queries: number; since_year: number | null }
   | { type: 'department_finished'; department: Department; status: string; capability?: 'SQL' }
   | {
       type: 'guardrail'

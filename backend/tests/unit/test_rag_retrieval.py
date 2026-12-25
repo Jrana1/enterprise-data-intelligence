@@ -45,6 +45,7 @@ class _Search:
         departments: Iterable[Department],
         permissions: Iterable[Permission],
         top_k: int | None = None,
+        since_year: int | None = None,
     ) -> list[RetrievedChunk]:
         self.calls.append((set(departments), set(permissions)))
         return self.results

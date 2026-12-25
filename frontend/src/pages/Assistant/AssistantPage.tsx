@@ -271,6 +271,13 @@ function describe(event: ProgressEvent): string {
       return `${DEPARTMENT_LABELS[event.department]}: found ${event.results} relevant passages${event.attempt > 1 ? ` (search ${event.attempt})` : ''}`
     case 'query_rewritten':
       return `${DEPARTMENT_LABELS[event.department]}: refining the search`
+    case 'query_expanded': {
+      const parts = [
+        event.queries > 1 ? `searching ${event.queries} phrasings of the question` : 'searching',
+        event.since_year ? `documents from ${event.since_year} on` : '',
+      ].filter(Boolean)
+      return `${DEPARTMENT_LABELS[event.department]}: ${parts.join(', ')}`
+    }
     case 'department_finished':
       return event.capability === 'SQL'
         ? `${DEPARTMENT_LABELS[event.department]}: data answer drafted`

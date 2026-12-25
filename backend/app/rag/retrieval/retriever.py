@@ -40,6 +40,7 @@ class DocumentSearch(Protocol):
         departments: Iterable[Department],
         permissions: Iterable[Permission],
         top_k: int | None = None,
+        since_year: int | None = None,
     ) -> list[RetrievedChunk]: ...
 
 
@@ -50,7 +51,12 @@ class DepartmentRetriever:
         self._top_k = top_k
 
     async def retrieve(
-        self, query: str, department: Department, principal: Principal
+        self,
+        query: str,
+        department: Department,
+        principal: Principal,
+        *,
+        since_year: int | None = None,
     ) -> list[RetrievedChunk]:
         if department not in principal.departments:
             raise RetrievalDeniedError(f"no read access to {department} documents")
@@ -58,7 +64,12 @@ class DepartmentRetriever:
         department_permissions = DEPARTMENT_DOCUMENT_PERMISSIONS[department] & permissions
         vector = await self._embedder.embed_query(query)
         results = await self._search.search(
-            query, vector, departments={department}, permissions=permissions, top_k=self._top_k
+            query,
+            vector,
+            departments={department},
+            permissions=permissions,
+            top_k=self._top_k,
+            since_year=since_year,
         )
         # The permission must also belong to the department, which protects against index
         # entries written outside the validated ingestion path.

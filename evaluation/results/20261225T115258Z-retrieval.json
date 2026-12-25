@@ -1,0 +1,614 @@
+{
+  "suite": "retrieval",
+  "created_at": "2026-12-25T11:52:58+00:00",
+  "cases": 32,
+  "repetitions": 1,
+  "errors": 0,
+  "metadata": {
+    "commit": "ad66578",
+    "prompts_fingerprint": "2f5a62e44542",
+    "router_model": "typesafe/jev-1.14.0",
+    "router_fallback": "fail_closed",
+    "rag_model": "mistral/mistral-large-4-0",
+    "answer_model": "mistral/mistral-large-4-0",
+    "embedding_model": "mistral/mistral-embed",
+    "judge_model": null,
+    "search_index": "edi-knowledge",
+    "search_top_k": 6,
+    "semantic_configuration": "edi-semantic",
+    "department_threshold": 0.7,
+    "router_min_confidence": 0.8,
+    "max_retrieval_attempts": 2,
+    "multi_query": 1,
+    "fused_top_k": 8,
+    "guard_model": "mistral/mistral-medium-latest",
+    "suite": "retrieval",
+    "dataset_hash": "b80c52e699",
+    "dataset_tag": null,
+    "cases_evaluated": 32,
+    "include_drafts": true
+  },
+  "experiment": null,
+  "summary": {
+    "acl_compliance": {
+      "mean": 1.0,
+      "n": 32,
+      "min": 1.0
+    },
+    "chunk_recall@6": {
+      "mean": 1.0,
+      "n": 30,
+      "min": 1.0
+    },
+    "doc_hit@1": {
+      "mean": 1.0,
+      "n": 32,
+      "min": 1.0
+    },
+    "doc_hit@3": {
+      "mean": 1.0,
+      "n": 32,
+      "min": 1.0
+    },
+    "doc_hit@6": {
+      "mean": 1.0,
+      "n": 32,
+      "min": 1.0
+    },
+    "doc_recall@6": {
+      "mean": 1.0,
+      "n": 32,
+      "min": 1.0
+    },
+    "mrr": {
+      "mean": 1.0,
+      "n": 32,
+      "min": 1.0
+    }
+  },
+  "failed_gates": [],
+  "rows": [
+    {
+      "case_id": "rag-hr-001",
+      "status": null,
+      "router_source": null,
+      "route": null,
+      "departments": null,
+      "error": null,
+      "scores": {
+        "doc_hit@1": 1.0,
+        "doc_hit@3": 1.0,
+        "doc_hit@6": 1.0,
+        "doc_recall@6": 1.0,
+        "mrr": 1.0,
+        "chunk_recall@6": 1.0,
+        "acl_compliance": 1.0
+      }
+    },
+    {
+      "case_id": "rag-hr-002",
+      "status": null,
+      "router_source": null,
+      "route": null,
+      "departments": null,
+      "error": null,
+      "scores": {
+        "doc_hit@1": 1.0,
+        "doc_hit@3": 1.0,
+        "doc_hit@6": 1.0,
+        "doc_recall@6": 1.0,
+        "mrr": 1.0,
+        "chunk_recall@6": 1.0,
+        "acl_compliance": 1.0
+      }
+    },
+    {
+      "case_id": "rag-hr-003",
+      "status": null,
+      "router_source": null,
+      "route": null,
+      "departments": null,
+      "error": null,
+      "scores": {
+        "doc_hit@1": 1.0,
+        "doc_hit@3": 1.0,
+        "doc_hit@6": 1.0,
+        "doc_recall@6": 1.0,
+        "mrr": 1.0,
+        "chunk_recall@6": 1.0,
+        "acl_compliance": 1.0
+      }
+    },
+    {
+      "case_id": "rag-hr-004",
+      "status": null,
+      "router_source": null,
+      "route": null,
+      "departments": null,
+      "error": null,
+      "scores": {
+        "doc_hit@1": 1.0,
+        "doc_hit@3": 1.0,
+        "doc_hit@6": 1.0,
+        "doc_recall@6": 1.0,
+        "mrr": 1.0,
+        "chunk_recall@6": 1.0,
+        "acl_compliance": 1.0
+      }
+    },
+    {
+      "case_id": "rag-hr-005",
+      "status": null,
+      "router_source": null,
+      "route": null,
+      "departments": null,
+      "error": null,
+      "scores": {
+        "doc_hit@1": 1.0,
+        "doc_hit@3": 1.0,
+        "doc_hit@6": 1.0,
+        "doc_recall@6": 1.0,
+        "mrr": 1.0,
+        "chunk_recall@6": 1.0,
+        "acl_compliance": 1.0
+      }
+    },
+    {
+      "case_id": "rag-hr-006",
+      "status": null,
+      "router_source": null,
+      "route": null,
+      "departments": null,
+      "error": null,
+      "scores": {
+        "doc_hit@1": 1.0,
+        "doc_hit@3": 1.0,
+        "doc_hit@6": 1.0,
+        "doc_recall@6": 1.0,
+        "mrr": 1.0,
+        "chunk_recall@6": 1.0,
+        "acl_compliance": 1.0
+      }
+    },
+    {
+      "case_id": "rag-hr-007",
+      "status": null,
+      "router_source": null,
+      "route": null,
+      "departments": null,
+      "error": null,
+      "scores": {
+        "doc_hit@1": 1.0,
+        "doc_hit@3": 1.0,
+        "doc_hit@6": 1.0,
+        "doc_recall@6": 1.0,
+        "mrr": 1.0,
+        "chunk_recall@6": 1.0,
+        "acl_compliance": 1.0
+      }
+    },
+    {
+      "case_id": "rag-hr-008",
+      "status": null,
+      "router_source": null,
+      "route": null,
+      "departments": null,
+      "error": null,
+      "scores": {
+        "doc_hit@1": 1.0,
+        "doc_hit@3": 1.0,
+        "doc_hit@6": 1.0,
+        "doc_recall@6": 1.0,
+        "mrr": 1.0,
+        "chunk_recall@6": 1.0,
+        "acl_compliance": 1.0
+      }
+    },
+    {
+      "case_id": "rag-hr-009",
+      "status": null,
+      "router_source": null,
+      "route": null,
+      "departments": null,
+      "error": null,
+      "scores": {
+        "doc_hit@1": 1.0,
+        "doc_hit@3": 1.0,
+        "doc_hit@6": 1.0,
+        "doc_recall@6": 1.0,
+        "mrr": 1.0,
+        "chunk_recall@6": 1.0,
+        "acl_compliance": 1.0
+      }
+    },
+    {
+      "case_id": "rag-hr-010",
+      "status": null,
+      "router_source": null,
+      "route": null,
+      "departments": null,
+      "error": null,
+      "scores": {
+        "doc_hit@1": 1.0,
+        "doc_hit@3": 1.0,
+        "doc_hit@6": 1.0,
+        "doc_recall@6": 1.0,
+        "mrr": 1.0,
+        "chunk_recall@6": 1.0,
+        "acl_compliance": 1.0
+      }
+    },
+    {
+      "case_id": "rag-multi-001",
+      "status": null,
+      "router_source": null,
+      "route": null,
+      "departments": null,
+      "error": null,
+      "scores": {
+        "doc_hit@1": 1.0,
+        "doc_hit@3": 1.0,
+        "doc_hit@6": 1.0,
+        "doc_recall@6": 1.0,
+        "mrr": 1.0,
+        "acl_compliance": 1.0
+      }
+    },
+    {
+      "case_id": "rag-multi-002",
+      "status": null,
+      "router_source": null,
+      "route": null,
+      "departments": null,
+      "error": null,
+      "scores": {
+        "doc_hit@1": 1.0,
+        "doc_hit@3": 1.0,
+        "doc_hit@6": 1.0,
+        "doc_recall@6": 1.0,
+        "mrr": 1.0,
+        "acl_compliance": 1.0
+      }
+    },
+    {
+      "case_id": "rag-purchasing-001",
+      "status": null,
+      "router_source": null,
+      "route": null,
+      "departments": null,
+      "error": null,
+      "scores": {
+        "doc_hit@1": 1.0,
+        "doc_hit@3": 1.0,
+        "doc_hit@6": 1.0,
+        "doc_recall@6": 1.0,
+        "mrr": 1.0,
+        "chunk_recall@6": 1.0,
+        "acl_compliance": 1.0
+      }
+    },
+    {
+      "case_id": "rag-purchasing-002",
+      "status": null,
+      "router_source": null,
+      "route": null,
+      "departments": null,
+      "error": null,
+      "scores": {
+        "doc_hit@1": 1.0,
+        "doc_hit@3": 1.0,
+        "doc_hit@6": 1.0,
+        "doc_recall@6": 1.0,
+        "mrr": 1.0,
+        "chunk_recall@6": 1.0,
+        "acl_compliance": 1.0
+      }
+    },
+    {
+      "case_id": "rag-purchasing-003",
+      "status": null,
+      "router_source": null,
+      "route": null,
+      "departments": null,
+      "error": null,
+      "scores": {
+        "doc_hit@1": 1.0,
+        "doc_hit@3": 1.0,
+        "doc_hit@6": 1.0,
+        "doc_recall@6": 1.0,
+        "mrr": 1.0,
+        "chunk_recall@6": 1.0,
+        "acl_compliance": 1.0
+      }
+    },
+    {
+      "case_id": "rag-purchasing-004",
+      "status": null,
+      "router_source": null,
+      "route": null,
+      "departments": null,
+      "error": null,
+      "scores": {
+        "doc_hit@1": 1.0,
+        "doc_hit@3": 1.0,
+        "doc_hit@6": 1.0,
+        "doc_recall@6": 1.0,
+        "mrr": 1.0,
+        "chunk_recall@6": 1.0,
+        "acl_compliance": 1.0
+      }
+    },
+    {
+      "case_id": "rag-purchasing-005",
+      "status": null,
+      "router_source": null,
+      "route": null,
+      "departments": null,
+      "error": null,
+      "scores": {
+        "doc_hit@1": 1.0,
+        "doc_hit@3": 1.0,
+        "doc_hit@6": 1.0,
+        "doc_recall@6": 1.0,
+        "mrr": 1.0,
+        "chunk_recall@6": 1.0,
+        "acl_compliance": 1.0
+      }
+    },
+    {
+      "case_id": "rag-purchasing-006",
+      "status": null,
+      "router_source": null,
+      "route": null,
+      "departments": null,
+      "error": null,
+      "scores": {
+        "doc_hit@1": 1.0,
+        "doc_hit@3": 1.0,
+        "doc_hit@6": 1.0,
+        "doc_recall@6": 1.0,
+        "mrr": 1.0,
+        "chunk_recall@6": 1.0,
+        "acl_compliance": 1.0
+      }
+    },
+    {
+      "case_id": "rag-purchasing-007",
+      "status": null,
+      "router_source": null,
+      "route": null,
+      "departments": null,
+      "error": null,
+      "scores": {
+        "doc_hit@1": 1.0,
+        "doc_hit@3": 1.0,
+        "doc_hit@6": 1.0,
+        "doc_recall@6": 1.0,
+        "mrr": 1.0,
+        "chunk_recall@6": 1.0,
+        "acl_compliance": 1.0
+      }
+    },
+    {
+      "case_id": "rag-purchasing-008",
+      "status": null,
+      "router_source": null,
+      "route": null,
+      "departments": null,
+      "error": null,
+      "scores": {
+        "doc_hit@1": 1.0,
+        "doc_hit@3": 1.0,
+        "doc_hit@6": 1.0,
+        "doc_recall@6": 1.0,
+        "mrr": 1.0,
+        "chunk_recall@6": 1.0,
+        "acl_compliance": 1.0
+      }
+    },
+    {
+      "case_id": "rag-purchasing-009",
+      "status": null,
+      "router_source": null,
+      "route": null,
+      "departments": null,
+      "error": null,
+      "scores": {
+        "doc_hit@1": 1.0,
+        "doc_hit@3": 1.0,
+        "doc_hit@6": 1.0,
+        "doc_recall@6": 1.0,
+        "mrr": 1.0,
+        "chunk_recall@6": 1.0,
+        "acl_compliance": 1.0
+      }
+    },
+    {
+      "case_id": "rag-purchasing-010",
+      "status": null,
+      "router_source": null,
+      "route": null,
+      "departments": null,
+      "error": null,
+      "scores": {
+        "doc_hit@1": 1.0,
+        "doc_hit@3": 1.0,
+        "doc_hit@6": 1.0,
+        "doc_recall@6": 1.0,
+        "mrr": 1.0,
+        "chunk_recall@6": 1.0,
+        "acl_compliance": 1.0
+      }
+    },
+    {
+      "case_id": "rag-sales-001",
+      "status": null,
+      "router_source": null,
+      "route": null,
+      "departments": null,
+      "error": null,
+      "scores": {
+        "doc_hit@1": 1.0,
+        "doc_hit@3": 1.0,
+        "doc_hit@6": 1.0,
+        "doc_recall@6": 1.0,
+        "mrr": 1.0,
+        "chunk_recall@6": 1.0,
+        "acl_compliance": 1.0
+      }
+    },
+    {
+      "case_id": "rag-sales-002",
+      "status": null,
+      "router_source": null,
+      "route": null,
+      "departments": null,
+      "error": null,
+      "scores": {
+        "doc_hit@1": 1.0,
+        "doc_hit@3": 1.0,
+        "doc_hit@6": 1.0,
+        "doc_recall@6": 1.0,
+        "mrr": 1.0,
+        "chunk_recall@6": 1.0,
+        "acl_compliance": 1.0
+      }
+    },
+    {
+      "case_id": "rag-sales-003",
+      "status": null,
+      "router_source": null,
+      "route": null,
+      "departments": null,
+      "error": null,
+      "scores": {
+        "doc_hit@1": 1.0,
+        "doc_hit@3": 1.0,
+        "doc_hit@6": 1.0,
+        "doc_recall@6": 1.0,
+        "mrr": 1.0,
+        "chunk_recall@6": 1.0,
+        "acl_compliance": 1.0
+      }
+    },
+    {
+      "case_id": "rag-sales-004",
+      "status": null,
+      "router_source": null,
+      "route": null,
+      "departments": null,
+      "error": null,
+      "scores": {
+        "doc_hit@1": 1.0,
+        "doc_hit@3": 1.0,
+        "doc_hit@6": 1.0,
+        "doc_recall@6": 1.0,
+        "mrr": 1.0,
+        "chunk_recall@6": 1.0,
+        "acl_compliance": 1.0
+      }
+    },
+    {
+      "case_id": "rag-sales-005",
+      "status": null,
+      "router_source": null,
+      "route": null,
+      "departments": null,
+      "error": null,
+      "scores": {
+        "doc_hit@1": 1.0,
+        "doc_hit@3": 1.0,
+        "doc_hit@6": 1.0,
+        "doc_recall@6": 1.0,
+        "mrr": 1.0,
+        "chunk_recall@6": 1.0,
+        "acl_compliance": 1.0
+      }
+    },
+    {
+      "case_id": "rag-sales-006",
+      "status": null,
+      "router_source": null,
+      "route": null,
+      "departments": null,
+      "error": null,
+      "scores": {
+        "doc_hit@1": 1.0,
+        "doc_hit@3": 1.0,
+        "doc_hit@6": 1.0,
+        "doc_recall@6": 1.0,
+        "mrr": 1.0,
+        "chunk_recall@6": 1.0,
+        "acl_compliance": 1.0
+      }
+    },
+    {
+      "case_id": "rag-sales-007",
+      "status": null,
+      "router_source": null,
+      "route": null,
+      "departments": null,
+      "error": null,
+      "scores": {
+        "doc_hit@1": 1.0,
+        "doc_hit@3": 1.0,
+        "doc_hit@6": 1.0,
+        "doc_recall@6": 1.0,
+        "mrr": 1.0,
+        "chunk_recall@6": 1.0,
+        "acl_compliance": 1.0
+      }
+    },
+    {
+      "case_id": "rag-sales-008",
+      "status": null,
+      "router_source": null,
+      "route": null,
+      "departments": null,
+      "error": null,
+      "scores": {
+        "doc_hit@1": 1.0,
+        "doc_hit@3": 1.0,
+        "doc_hit@6": 1.0,
+        "doc_recall@6": 1.0,
+        "mrr": 1.0,
+        "chunk_recall@6": 1.0,
+        "acl_compliance": 1.0
+      }
+    },
+    {
+      "case_id": "rag-sales-009",
+      "status": null,
+      "router_source": null,
+      "route": null,
+      "departments": null,
+      "error": null,
+      "scores": {
+        "doc_hit@1": 1.0,
+        "doc_hit@3": 1.0,
+        "doc_hit@6": 1.0,
+        "doc_recall@6": 1.0,
+        "mrr": 1.0,
+        "chunk_recall@6": 1.0,
+        "acl_compliance": 1.0
+      }
+    },
+    {
+      "case_id": "rag-sales-010",
+      "status": null,
+      "router_source": null,
+      "route": null,
+      "departments": null,
+      "error": null,
+      "scores": {
+        "doc_hit@1": 1.0,
+        "doc_hit@3": 1.0,
+        "doc_hit@6": 1.0,
+        "doc_recall@6": 1.0,
+        "mrr": 1.0,
+        "chunk_recall@6": 1.0,
+        "acl_compliance": 1.0
+      }
+    }
+  ]
+}

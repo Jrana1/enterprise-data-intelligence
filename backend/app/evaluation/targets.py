@@ -14,11 +14,13 @@ from sqlalchemy import text
 
 from app.agents.routing.contracts import RoutingContext
 from app.agents.shared.context import AgentContext
+from app.agents.shared.schemas import DEPARTMENT_NAMES
 from app.database.executor import ImpersonatingSqlExecutor
 from app.orchestration.graph import AGENT_NODES, SQL_AGENT_BUILDERS
 from app.orchestration.service import AssistantService
 from app.orchestration.state import AnswerStatus, FinalAnswer
 from app.rag.models import RetrievedChunk
+from app.rag.retrieval.multi_query import multi_query_retrieve
 from app.rag.retrieval.retriever import RetrievalDeniedError
 from app.security.permissions import Department, Permission, Principal
 from app.text_to_sql.toolbox import to_json_value
@@ -82,17 +84,30 @@ async def run_retrieval(
     departments: Sequence[Department],
     principal: Principal,
 ) -> dict[str, Any]:
-    """Raw retriever quality for the original question (no grading, no query rewriting)."""
+    """The department agents' first search (multi-query, year filter, RRF fusion as configured by
+    EDI_ASSISTANT__MULTI_QUERY), without grading or query rewriting."""
+    services = service.services
     results: dict[str, list[dict[str, Any]]] = {}
     denied: list[str] = []
+    queries = 1
     for department in departments:
         try:
-            found = await service.services.retriever.retrieve(question, department, principal)
+            found = await multi_query_retrieve(
+                services.retriever,
+                services.rag_model,
+                question,
+                department,
+                DEPARTMENT_NAMES[department],
+                principal,
+                queries=services.settings.multi_query,
+                top_k=services.settings.fused_top_k,
+            )
         except RetrievalDeniedError:
             denied.append(department.value)
             continue
-        results[department.value] = [chunk_record(c) for c in found]
-    return {"results": results, "denied": denied}
+        results[department.value] = [chunk_record(c) for c in found.chunks]
+        queries = max(queries, len(found.queries))
+    return {"results": results, "denied": denied, "queries": queries}
 
 
 class ContextCapture:

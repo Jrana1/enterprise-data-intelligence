@@ -51,6 +51,8 @@ _SELECT = [
     "required_permission",
     "source_url",
     "synthetic",
+    "year",
+    "version",
 ]
 DOCUMENT_PERMISSIONS = frozenset(
     {
@@ -88,6 +90,14 @@ def build_access_filter(
     )
 
 
+def build_year_filter(since_year: int) -> str:
+    """Documents dated in or after `since_year`, plus undated ones (handbooks, regulations).
+
+    No upper bound: reports and filings describe earlier years (a 2025 10-K covers 2022 notes).
+    """
+    return f"(year ge {int(since_year)} or year eq null)"
+
+
 def build_index(name: str, dimensions: int, semantic_configuration: str | None) -> SearchIndex:
     fields = [
         SimpleField(name="id", type=SearchFieldDataType.String, key=True),
@@ -104,6 +114,9 @@ def build_index(name: str, dimensions: int, semantic_configuration: str | None) 
         SimpleField(name="required_permission", type=SearchFieldDataType.String, filterable=True),
         SimpleField(name="source_url", type=SearchFieldDataType.String),
         SimpleField(name="synthetic", type=SearchFieldDataType.Boolean, filterable=True),
+        # Metadata filters (query years); added to existing indexes by ensure_index.
+        SimpleField(name="year", type=SearchFieldDataType.Int32, filterable=True, facetable=True),
+        SimpleField(name="version", type=SearchFieldDataType.String, filterable=True),
         SearchField(
             name=VECTOR_FIELD,
             type=SearchFieldDataType.Collection(SearchFieldDataType.Single),
@@ -191,6 +204,8 @@ class AzureSearchStore:
                 "required_permission": c.required_permission.value,
                 "source_url": c.source_url,
                 "synthetic": c.synthetic,
+                "year": c.year,
+                "version": c.version,
                 VECTOR_FIELD: list(v),
             }
             for c, v in zip(chunks, vectors, strict=True)
@@ -203,6 +218,17 @@ class AzureSearchStore:
         if stale:
             await self._client.delete_documents([{"id": i} for i in stale])
         return len(documents)
+
+    async def set_document_fields(self, document_id: str, fields: dict[str, Any]) -> int:
+        """Merges metadata fields into every chunk of a document (no re-embedding)."""
+        ids = await self._chunk_ids(document_id)
+        for start in range(0, len(ids), 100):
+            batch = [{"id": i, **fields} for i in ids[start : start + 100]]
+            results = await self._client.merge_documents(batch)
+            failed = [r.key for r in results if not r.succeeded]
+            if failed:
+                raise SearchStoreError(f"{len(failed)} chunks not updated for {document_id}")
+        return len(ids)
 
     async def _chunk_ids(self, document_id: str) -> list[str]:
         escaped = document_id.replace("'", "''")
@@ -220,9 +246,15 @@ class AzureSearchStore:
         departments: Iterable[Department],
         permissions: Iterable[Permission],
         top_k: int | None = None,
+        since_year: int | None = None,
     ) -> list[RetrievedChunk]:
-        """Hybrid (keyword + vector) search restricted to what the caller may read."""
+        """Hybrid (keyword + vector) search restricted to what the caller may read.
+
+        `since_year` keeps documents dated in or after that year, and undated documents.
+        """
         access_filter = build_access_filter(departments, permissions)
+        if since_year is not None:
+            access_filter += f" and {build_year_filter(since_year)}"
         top = top_k or self._settings.top_k
         semantic = self._settings.semantic_configuration
         async with asyncio.timeout(self._settings.timeout_seconds):
@@ -257,6 +289,8 @@ def _to_retrieved(result: dict[str, Any]) -> RetrievedChunk:
         required_permission=Permission(result["required_permission"]),
         source_url=result.get("source_url"),
         synthetic=bool(result.get("synthetic")),
+        year=int(result["year"]) if result.get("year") is not None else None,
+        version=str(result.get("version") or "1"),
     )
     reranker = result.get("@search.reranker_score")
     return RetrievedChunk(

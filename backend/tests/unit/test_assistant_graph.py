@@ -30,6 +30,7 @@ from app.orchestration.checkpointing import BoundedInMemorySaver
 from app.orchestration.graph import ClarificationResponse, build_graph, user_key
 from app.orchestration.service import AssistantService, NoPendingClarificationError
 from app.rag.models import Chunk, RetrievedChunk
+from app.rag.retrieval.multi_query import QueryVariants
 from app.security.permissions import Department, Permission, Principal
 
 Responder = Callable[[type[BaseModel], list[BaseMessage]], BaseModel]
@@ -148,7 +149,7 @@ class StubRetriever:
         self.empty_first = empty_first
 
     async def retrieve(
-        self, query: str, department: Department, principal: Principal
+        self, query: str, department: Department, principal: Principal, **_: Any
     ) -> Sequence[RetrievedChunk]:
         self.calls.append((query, department, principal.subject))
         if department in self.fail:
@@ -165,6 +166,8 @@ def default_responder(schema: type[BaseModel], messages: list[BaseMessage]) -> B
         return RewrittenQuery(query="better query")
     if schema is StandaloneQuestion:
         return StandaloneQuestion(question="standalone follow-up question")
+    if schema is QueryVariants:
+        return QueryVariants(queries=[])  # multi-query has its own tests
     raise AssertionError(schema)
 
 
@@ -304,6 +307,7 @@ async def test_insufficient_results_trigger_query_rewrite_and_second_retrieval()
     assert final_of(events)["status"] == "answered"
     assert [call[0] for call in retriever.calls] == ["leave?", "better query"]
     assert rag_model.calls == [
+        "QueryVariants",
         "RelevanceGrade",
         "RewrittenQuery",
         "RelevanceGrade",
