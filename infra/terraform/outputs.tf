@@ -53,3 +53,13 @@ output "document_intelligence_key" {
   value     = azurerm_cognitive_account.document_intelligence.primary_access_key
   sensitive = true
 }
+
+output "content_safety_endpoint" {
+  value = azurerm_cognitive_account.content_safety.endpoint
+}
+
+# For local development only (the app uses its managed identity).
+output "content_safety_key" {
+  value     = azurerm_cognitive_account.content_safety.primary_access_key
+  sensitive = true
+}
