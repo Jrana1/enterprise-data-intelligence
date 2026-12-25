@@ -65,6 +65,13 @@ def reset_or_extend(
 class AssistantInput(TypedDict, total=False):
     question: str
     dashboard_department: Department | None
+    # Set by AssistantService, which runs the input guardrails before the graph so the raw
+    # question never enters the graph, its checkpoints or traces: `question` is then the
+    # checked text (empty when blocked). Without `screened` the input_guard node checks.
+    screened: bool
+    input_block: str | None
+    blocked_pii: list[str]
+    redacted_pii: list[str]
 
 
 class AssistantOutput(TypedDict, total=False):
@@ -81,8 +88,11 @@ class AssistantState(TypedDict, total=False):
     authorized_departments: list[Department]
     denied_departments: list[Department]
     refusal_reason: RefusalReason | None
-    # PII types that blocked the question (refusal text), notes from the guardrails of this turn.
+    # Input guardrail verdict (see AssistantInput) and notes from the guardrails of this turn.
+    screened: bool
+    input_block: str | None
     blocked_pii: list[str]
+    redacted_pii: list[str]
     guardrail_notes: list[str]
     department_results: Annotated[list[DepartmentResult], reset_or_extend]
     final: FinalAnswer | None

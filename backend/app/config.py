@@ -237,7 +237,8 @@ _OUTPUT_PII: dict[str, PiiStrategyName] = {
     "credit_card": "mask",
     "iban": "redact",
     "us_ssn": "redact",
-    "email": "mask",
+    # Masking keeps an e-mail's local part (usually the name), so e-mail is redacted.
+    "email": "redact",
     "phone": "mask",
 }
 
@@ -253,6 +254,7 @@ class GuardrailSettings(BaseModel):
     shield_questions: bool = True
     shield_documents: bool = True
     # PII in answers, result cells and source snippets (same types and strategies, except block).
+    # "hash" is an unsalted short SHA-256 (LangChain): not a pseudonymisation of short numbers.
     # Streamed text is held back by a few characters so it can be masked before it is shown.
     output_pii: dict[str, PiiStrategyName] = Field(default_factory=lambda: dict(_OUTPUT_PII))
     # Groundedness check of answers against the cited passages and result tables (needs
@@ -418,6 +420,11 @@ class Settings(BaseSettings):
                 raise ValueError(
                     "EDI_LANGSMITH__CONTENT=full sends prompts, documents and model reasoning to "
                     "LangSmith and is only allowed when EDI_ENVIRONMENT is local or test"
+                )
+            if not self.content_safety.is_configured or not self.content_safety.fail_closed:
+                raise ValueError(
+                    "Prompt Shields must be configured and fail closed in staging/production "
+                    "(EDI_CONTENT_SAFETY__ENDPOINT, EDI_CONTENT_SAFETY__FAIL_CLOSED=true)"
                 )
         return self
 

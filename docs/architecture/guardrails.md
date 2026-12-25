@@ -28,21 +28,26 @@ flowchart TD
 
 ## Input guardrails (`app/guardrails/input.py`, node `input_guard`)
 
-Runs first, before `intake`: the router, the models, logs, LangSmith run inputs and the
-conversation history only ever see the checked question.
+`AssistantService` runs the checks before the graph starts and passes only the checked text and
+the verdict into it (also for clarification answers, whose resume value is stored as a pending
+write): the raw question never reaches the router, the models, logs, LangSmith run inputs, the
+checkpoints or the conversation history. The `input_guard` node applies the verdict, and runs the
+checks itself when the graph is invoked directly (evaluation).
 
 | Check | Engine | Action |
 |---|---|---|
 | PII in the question | `app/guardrails/pii.py`: LangChain redaction rules (`email`, `credit_card` with Luhn, `ip`) plus custom detectors (`phone`, `iban` with mod-97, `us_ssn`) | Per type (`EDI_GUARDRAILS__INPUT_PII`): `redact` / `mask` / `hash` (question continues, note in the answer) or `block` (refusal naming the type). Defaults: card, IBAN and SSN block; e-mail, phone and IP redact |
-| Prompt attack in the question | Azure AI Content Safety **Prompt Shields** (`userPrompt`) | Refusal; the question is stored as `[Question withheld by the safety check]` |
+| Prompt attack in the question | Azure AI Content Safety **Prompt Shields** (`userPrompt`, questions over 10,000 characters in parts) | Refusal; the question is stored as `[Question withheld by the safety check]` |
 | Clarification free text | same checks | same actions |
-| Injected instructions in retrieved passages | Prompt Shields (`documents`, up to 5 per request and 10,000 characters) | Passage dropped before grading and generation; note with the number of withheld passages; passages screened once per run |
+| Injected instructions in retrieved passages | Prompt Shields (`documents`: section heading and text, up to 5 per request and 10,000 characters) | Passage dropped before grading and generation; note with the number of withheld passages; passages screened once per run |
 
 A blocked question is never stored, sent to a model or to Prompt Shields (blocked PII), or
 logged. Prompt Shields unavailable after retries: `EDI_CONTENT_SAFETY__FAIL_CLOSED=true`
 (default) refuses the question (status `error`) or fails the department's document search;
 `false` continues unchecked with a logged warning. Without `EDI_CONTENT_SAFETY__ENDPOINT` Prompt
-Shields is disabled (logged at start-up, `prompt_shields: false` in `Assistant ready`).
+Shields is disabled (logged at start-up, `prompt_shields: false` in `Assistant ready`); in
+`staging`/`production` the settings refuse to start without Prompt Shields or with
+`FAIL_CLOSED=false`. Token, network and malformed-response errors all count as *unavailable*.
 
 Detection is pattern based. It finds well-formed identifiers, not names or other personal
 details in free text; access to personal data in the sources is governed by authorization.
@@ -55,19 +60,20 @@ Runs after `synthesize` for answered and partial answers with citations or resul
    `GroundednessVerdict`) compares the answer with the **full text** of the cited passages and the
    result tables. Unsupported factual claims set `grounded: false` in the answer and, by default
    (`EDI_GUARDRAILS__GROUNDEDNESS_ACTION=annotate`), add a note quoting them (UI badge *Not fully
-   verified*); `withhold` replaces the answer with a fixed text. A failing check keeps the answer
-   with the note *The automatic fact check was not available*. Without a guard model the check is
+   verified*); `withhold` replaces the answer with a fixed text and turns off token streaming, so
+   no unchecked text is shown. A failing check keeps the answer with the note *The automatic fact
+   check was not available* (`annotate`) or withholds it (`withhold`). Without a guard model the check is
    off (`groundedness_check: false` in `Assistant ready`); `grounded` is then `null`.
-2. **PII masking** (`EDI_GUARDRAILS__OUTPUT_PII`, defaults: card, e-mail and phone masked, IBAN and
-   SSN redacted) of the answer, notes, citation snippets and string cells of result tables.
+2. **PII masking** (`EDI_GUARDRAILS__OUTPUT_PII`, defaults: card and phone masked, e-mail, IBAN
+   and SSN redacted; `hash` is an unsalted short SHA-256, not a pseudonymisation) of the answer, notes, citation snippets and string cells of result tables.
 3. The masked answer is written to the conversation history (the stored message is created here,
-   not in `synthesize`), and the department results with passage text are cleared from the
-   checkpointed state.
+   not in `synthesize`). The full passage text for the check is kept in the run's context
+   (`AgentContext.evidence`), never in the checkpointed state.
 
 Streamed tokens are masked too: `MaskedStream` masks everything received so far and holds back
 the last 64 characters, which may still contain an incomplete identifier; the `answer` event
-carries the complete masked text. Groundedness is checked after streaming, so a streamed draft
-can still change into a withheld answer or receive a warning.
+carries the complete masked text. In `annotate` mode groundedness is checked after streaming, so a
+streamed draft can still receive a warning.
 
 Azure AI Content Safety groundedness detection was not used: it is not available on F0, only in a
 few regions (not Poland Central), English only, and its preview retires on 2027-04-30.

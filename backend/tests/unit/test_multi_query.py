@@ -68,6 +68,10 @@ class RecordingRetriever:
         ("Compare 2021 and 2019 contracts", 2019),
         ("What does FAR Part 13 say about 1512 bicycles?", None),
         ("How long is probation?", None),
+        ("What was the travel policy before 2021?", None),
+        ("Contracts signed until 2019", None),
+        ("Rules prior to fiscal 2020 and after 2022", None),
+        ("Revenue pre-2015", None),
     ],
 )
 def test_earliest_year_in_questions(question: str, year: int | None) -> None:

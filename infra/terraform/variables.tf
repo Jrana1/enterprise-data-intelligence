@@ -100,6 +100,12 @@ variable "content_safety_sku" {
   }
 }
 
+variable "content_safety_local_auth" {
+  description = "Allow key authentication on Content Safety (local development with backend/.env). Set false outside dev: the app uses its managed identity."
+  type        = bool
+  default     = true
+}
+
 variable "mistral_api_key" {
   description = "Mistral API key for the RAG specialists and embeddings. Empty = assistant unavailable."
   type        = string

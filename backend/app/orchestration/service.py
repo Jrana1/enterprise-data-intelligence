@@ -13,6 +13,7 @@ from app.agents.shared.llm import visible_text
 from app.agents.shared.rag_agent import DEPARTMENT_ANSWER_TAG
 from app.agents.shared.schemas import CITATION_PREFIX
 from app.guardrails.budget import BudgetGuard
+from app.guardrails.input import QuestionCheck, check_question
 from app.guardrails.output import MaskedStream
 from app.guardrails.pii import PiiPolicy
 from app.observability.langsmith import LangSmithTracing
@@ -98,8 +99,8 @@ class AssistantService:
         request_id: str | None = None,
     ) -> AsyncIterator[AssistantEvent]:
         graph_input: AssistantInput = {
-            "question": question,
             "dashboard_department": dashboard_department,
+            **_screened_input(await check_question(question.strip(), self._services.guardrails)),
         }
         async for event in self._run(graph_input, principal, conversation_id, request_id):
             yield event
@@ -115,7 +116,17 @@ class AssistantService:
         snapshot = await self.graph.aget_state(self._config(principal, conversation_id))
         if not snapshot.interrupts:
             raise NoPendingClarificationError(conversation_id)
-        command: Command[Any] = Command(resume=response.model_dump(mode="json", exclude_none=True))
+        value: dict[str, Any] = response.model_dump(mode="json", exclude_none=True)
+        if response.question:
+            # Screened here: the resume value is stored as a pending write in the checkpoint.
+            check = await check_question(response.question.strip(), self._services.guardrails)
+            screened = _screened_input(check)
+            value = {
+                **value,
+                **screened,
+                "question": check.text or None,
+            }
+        command: Command[Any] = Command(resume=value)
         async for event in self._run(command, principal, conversation_id, request_id):
             yield event
 
@@ -158,7 +169,10 @@ class AssistantService:
         request_id: str | None,
     ) -> AsyncIterator[AssistantEvent]:
         config = self._config(principal, conversation_id)
-        stream = _TokenFilter(self._services.guardrails.output_pii)
+        guards = self._services.guardrails
+        # In withhold mode no answer text may be shown before the groundedness verdict.
+        withhold = guards.guard_model is not None and guards.groundedness_action == "withhold"
+        stream = _TokenFilter(guards.output_pii, stream_tokens=not withhold)
         run_config = self._run_config(principal, conversation_id, request_id)
         budget = self._budget.question_budget(user_key(principal.subject)) if self._budget else None
         if budget is not None:
@@ -189,6 +203,17 @@ class AssistantService:
             yield {"event": "answer", "data": answer_payload(final, principal)}
 
 
+def _screened_input(check: QuestionCheck) -> AssistantInput:
+    """Graph input after the input guardrails: never the raw question."""
+    return {
+        "question": check.text,
+        "screened": True,
+        "input_block": check.blocked.value if check.blocked else None,
+        "blocked_pii": list(check.blocked_types),
+        "redacted_pii": list(check.redacted),
+    }
+
+
 def answer_payload(final: FinalAnswer, principal: Principal) -> dict[str, Any]:
     """The answer as sent to the client; the SQL only for holders of `sql:view`."""
     payload = final.model_dump(mode="json")
@@ -209,8 +234,9 @@ class _TokenFilter:
     output PII policy before it is shown (the final answer event carries the masked full text).
     """
 
-    def __init__(self, output_pii: PiiPolicy | None = None) -> None:
+    def __init__(self, output_pii: PiiPolicy | None = None, *, stream_tokens: bool = True) -> None:
         self._single_department: Department | None = None
+        self._stream_tokens = stream_tokens
         policy = output_pii or PiiPolicy({})
         self._streams = {"final": MaskedStream(policy), "department": MaskedStream(policy)}
 
@@ -226,7 +252,7 @@ class _TokenFilter:
                 single = len(departments) == 1 and sources == ["documents"]
                 self._single_department = Department(departments[0]) if single else None
             return {"event": "progress", "data": data}
-        if mode != "messages":
+        if mode != "messages" or not self._stream_tokens:
             return None
         message, metadata = data
         tags = metadata.get("tags") or []

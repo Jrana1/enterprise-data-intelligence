@@ -89,8 +89,9 @@ Chunks carry `year` (the explicit `year` in the document metadata, else the firs
 title or file name, e.g. SEC filing dates or CUAD contract dates; handbooks are undated) and
 `version`. When a question names a year, documents dated **before the earliest year mentioned**
 are skipped and undated ones stay (`(year ge Y or year eq null)`); there is no upper bound
-because reports describe earlier years (a 10-K filed in 2025 reports notes issued in 2022). If
-the filtered search finds nothing, it runs again without the filter.
+because reports describe earlier years (a 10-K filed in 2025 reports notes issued in 2022).
+Questions with an upper bound (*before / until / prior to / up to / through / pre-* a year) get
+no filter. If the filtered search finds nothing, it runs again without the filter.
 
 ### LangGraph features in use
 

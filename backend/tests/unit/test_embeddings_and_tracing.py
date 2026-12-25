@@ -98,6 +98,22 @@ def test_full_langsmith_content_is_rejected_outside_local() -> None:
         environment="staging",
         auth={"issuer_url": "https://idp.test", "audience": "api"},
         langsmith={"enabled": True, "api_key": "k"},
+        content_safety={"endpoint": "https://cs.test"},
     )
     assert staging_metadata.langsmith.content.value == "metadata"
     assert not LangSmithSettings(enabled=True).is_configured
+
+
+@pytest.mark.parametrize(
+    "content_safety", [{}, {"endpoint": "https://cs.test", "fail_closed": False}]
+)
+def test_prompt_shields_are_required_and_fail_closed_outside_local(
+    content_safety: dict[str, Any],
+) -> None:
+    with pytest.raises(ValueError, match="Prompt Shields must be configured"):
+        Settings(
+            _env_file=None,  # type: ignore[call-arg]
+            environment="production",
+            auth={"issuer_url": "https://idp.test", "audience": "api"},
+            content_safety=content_safety,
+        )
