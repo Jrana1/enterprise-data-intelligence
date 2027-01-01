@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1
 # Pinned to Debian 12: the Microsoft ODBC driver repository below is Debian-version specific.
-FROM python:3.12-slim-bookworm AS base
+FROM python:3.15-slim-bookworm AS base
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
